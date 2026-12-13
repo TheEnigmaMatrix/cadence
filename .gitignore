@@ -1,0 +1,16 @@
+node_modules/
+dist/
+dist-apk/
+dist-desktop/
+share/
+.env
+.env.local
+.env.*.local
+.cadence-sync.json
+tsconfig.tsbuildinfo
+*.jks
+*.keystore
+keystore.properties
+android/app/keystore.properties
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json

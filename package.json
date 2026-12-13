@@ -1,0 +1,73 @@
+{
+  "name": "cadence-planner",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Cadence — Voice-First Daily Planner, Calendar, Flex Queue & Smart Alarms",
+  "author": "Cadence",
+  "main": "electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "node scripts/verify.mjs",
+    "desktop:smoke": "electron . --smoke-test"
+  },
+  "build": {
+    "appId": "com.cadence.planner",
+    "productName": "Cadence",
+    "directories": {
+      "output": "dist-desktop"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "public/pwa-512.png",
+      "package.json"
+    ],
+    "linux": {
+      "target": [
+        "AppImage",
+        "tar.gz"
+      ],
+      "category": "Utility",
+      "icon": "public/pwa-512.png"
+    },
+    "win": {
+      "target": [
+        "zip"
+      ],
+      "icon": "public/pwa-512.png",
+      "signAndEditExecutable": false
+    },
+    "mac": {
+      "target": [
+        "zip"
+      ],
+      "category": "public.app-category.productivity",
+      "icon": "public/pwa-512.png",
+      "identity": null
+    }
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.2.4",
+    "@capacitor/core": "^6.2.4",
+    "@types/qrcode": "^1.5.6",
+    "date-fns": "^4.1.0",
+    "lucide-react": "^0.511.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.4",
+    "@capacitor/ios": "^6.2.4",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.5.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "typescript": "~5.8.3",
+    "vite": "^6.3.5"
+  }
+}
