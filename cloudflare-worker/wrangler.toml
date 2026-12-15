@@ -1,0 +1,8 @@
+name = "cadence-ai-proxy"
+main = "worker.js"
+compatibility_date = "2025-12-01"
+
+[vars]
+RATE_LIMIT_PER_MIN = "25"
+RATE_LIMIT_PER_DAY = "120"
+ALLOWED_ORIGIN = "*"
