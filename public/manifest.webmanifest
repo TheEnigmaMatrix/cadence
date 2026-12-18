@@ -1,0 +1,43 @@
+{
+  "name": "Cadence — Voice Daily Planner",
+  "short_name": "Cadence",
+  "description": "Minimalist voice-first calendar, Flex Queue, alarms, and Smart Timetable.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F6F5F0",
+  "theme_color": "#D94E28",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/pwa-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/pwa-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Speak to Cadence",
+      "short_name": "Voice",
+      "url": "/?action=voice-capture"
+    },
+    {
+      "name": "Focus Zen Mode",
+      "short_name": "Focus",
+      "url": "/?action=focus-zen"
+    }
+  ]
+}
