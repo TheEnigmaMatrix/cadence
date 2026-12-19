@@ -1524,26 +1524,33 @@ textarea {
 
 @media (max-width: 680px) {
   .settings-shell {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto 1fr;
     height: 90dvh;
   }
   .settings-sidebar {
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+    overflow: hidden;
     border-right: none;
     border-bottom: 1px solid var(--border-hairline);
-    padding: 12px;
+    padding: 10px 12px;
   }
   .settings-sidebar-title {
     display: none;
   }
   .settings-nav-list {
     flex-direction: row;
-    overflow-x: auto;
-    scrollbar-width: none;
+    flex-wrap: wrap;
+    gap: 5px;
+    min-width: 0;
+    width: 100%;
   }
   .settings-nav-item {
     white-space: nowrap;
-    padding: 7px 10px;
+    padding: 6px 9px;
+    font-size: 12px;
   }
 }
 
@@ -1746,9 +1753,14 @@ textarea {
   background-size: 20px 20px;
 }
 
-/* 2. Sakura Hearts: soft pastel blush gradient + kawaii rounded cards + bunny */
-[data-preset='sakura-hearts'] .app-shell {
+/* 2. Sakura Hearts: blush gradient in light mode, deep velvet plum in dark mode */
+[data-preset='sakura-hearts'][data-theme='light'] .app-shell {
   background-image: linear-gradient(180deg, var(--bg-canvas) 0%, rgba(249, 200, 220, 0.55) 100%);
+}
+
+[data-preset='sakura-hearts'][data-theme='dark'] .app-shell {
+  background-image: radial-gradient(circle at 80% 18%, rgba(244, 114, 182, 0.14) 0%, transparent 45%),
+    linear-gradient(180deg, var(--bg-canvas) 0%, #24121D 100%);
 }
 
 [data-preset='sakura-hearts'] .task-card,
@@ -1773,17 +1785,30 @@ textarea {
 }
 
 /* 3. Winter Snow: frosted ice sky + frosted glass cards + snowy hills + snowman + Santa */
-[data-preset='winter-snow'] .app-shell {
+[data-preset='winter-snow'][data-theme='light'] .app-shell {
   background-image: linear-gradient(180deg, rgba(180, 214, 245, 0.45) 0%, transparent 55%, rgba(255, 255, 255, 0.65) 100%);
 }
 
-[data-preset='winter-snow'] .task-card,
-[data-preset='winter-snow'] .calendar-card,
-[data-preset='winter-snow'] .voice-dock {
+[data-preset='winter-snow'][data-theme='dark'] .app-shell {
+  background-image: linear-gradient(180deg, rgba(59, 130, 246, 0.12) 0%, transparent 55%, rgba(15, 23, 42, 0.72) 100%);
+}
+
+[data-preset='winter-snow'][data-theme='light'] .task-card,
+[data-preset='winter-snow'][data-theme='light'] .calendar-card,
+[data-preset='winter-snow'][data-theme='light'] .voice-dock {
   background: rgba(255, 255, 255, 0.82);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border-color: rgba(145, 185, 224, 0.55);
+}
+
+[data-preset='winter-snow'][data-theme='dark'] .task-card,
+[data-preset='winter-snow'][data-theme='dark'] .calendar-card,
+[data-preset='winter-snow'][data-theme='dark'] .voice-dock {
+  background: rgba(22, 34, 54, 0.84);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-color: rgba(92, 162, 250, 0.28);
 }
 
 .winter-ground {
@@ -1837,20 +1862,36 @@ textarea {
 }
 
 /* 6. Anime Twilight: Shinkai twilight sky + shooting star + skyline + animated Chibi Neko */
-[data-preset='anime-twilight'] .app-shell {
+[data-preset='anime-twilight'][data-theme='dark'] .app-shell {
   background-image: linear-gradient(180deg, transparent 0%, rgba(44, 30, 74, 0.45) 52%, rgba(93, 44, 86, 0.55) 84%, rgba(169, 75, 103, 0.65) 100%);
 }
 
-[data-preset='anime-twilight'] .task-card,
-[data-preset='anime-twilight'] .calendar-card,
-[data-preset='anime-twilight'] .voice-dock,
-[data-preset='anime-twilight'] .modal-card,
-[data-preset='anime-twilight'] .settings-shell {
+[data-preset='anime-twilight'][data-theme='light'] .app-shell {
+  background-image: linear-gradient(180deg, var(--bg-canvas) 0%, rgba(235, 215, 255, 0.55) 65%, rgba(255, 214, 232, 0.62) 100%);
+}
+
+[data-preset='anime-twilight'][data-theme='dark'] .task-card,
+[data-preset='anime-twilight'][data-theme='dark'] .calendar-card,
+[data-preset='anime-twilight'][data-theme='dark'] .voice-dock,
+[data-preset='anime-twilight'][data-theme='dark'] .modal-card,
+[data-preset='anime-twilight'][data-theme='dark'] .settings-shell {
   background: rgba(29, 23, 50, 0.84);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border-color: rgba(255, 107, 157, 0.34);
   box-shadow: 0 10px 30px -8px rgba(255, 107, 157, 0.22);
+}
+
+[data-preset='anime-twilight'][data-theme='light'] .task-card,
+[data-preset='anime-twilight'][data-theme='light'] .calendar-card,
+[data-preset='anime-twilight'][data-theme='light'] .voice-dock,
+[data-preset='anime-twilight'][data-theme='light'] .modal-card,
+[data-preset='anime-twilight'][data-theme='light'] .settings-shell {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-color: rgba(219, 39, 119, 0.28);
+  box-shadow: 0 10px 26px -8px rgba(219, 39, 119, 0.14);
 }
 
 .anime-sky-glow {
@@ -3318,5 +3359,446 @@ textarea {
   * {
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* Mobile-Native App Shell, Tools Sheet & Zero-Overflow Responsive Modals */
+.mobile-only-action,
+.mobile-view-switch-wrap {
+  display: none;
+}
+
+.desktop-only-action {
+  display: inline-flex;
+}
+
+.app-scroll-body {
+  flex: 1 1 auto;
+}
+
+.workspace-schedule-pane,
+.workspace-calendar-pane {
+  min-width: 0;
+}
+
+.modal-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.modal-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.modal-grid-personal {
+  display: grid;
+  grid-template-columns: 1fr 145px 132px;
+  gap: 8px;
+}
+
+.modal-grid-alarm {
+  display: grid;
+  grid-template-columns: 120px 1fr auto;
+  gap: 8px;
+}
+
+.modal-grid-wallpaper {
+  display: grid;
+  grid-template-columns: 76px 1fr 1fr;
+  gap: 12px;
+  align-items: center;
+  margin-top: 12px;
+}
+
+.setting-select {
+  width: 165px;
+  flex-shrink: 0;
+}
+
+.setting-select-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.mobile-sheet-backdrop {
+  align-items: end;
+  place-items: end center;
+  padding: 0;
+}
+
+.mobile-tools-sheet {
+  width: 100%;
+  max-width: 520px;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-strong);
+  border-radius: 20px 20px 0 0;
+  padding: 10px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+  box-shadow: var(--shadow-dock);
+  animation: slideUp 0.18s ease-out;
+}
+
+.mobile-sheet-handle {
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  margin: 0 auto 12px;
+}
+
+.mobile-sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.mobile-sheet-title {
+  font-weight: 700;
+  font-size: 16px;
+}
+
+.mobile-sheet-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.mobile-tools-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.mobile-tool-tile {
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mobile-tool-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.mobile-tool-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 768px) {
+  html,
+  body,
+  #root {
+    height: 100dvh;
+    max-height: 100dvh;
+    width: 100%;
+    max-width: 100vw;
+    overflow: hidden;
+  }
+
+  .app-shell {
+    height: 100dvh;
+    max-height: 100dvh;
+    min-height: 0;
+    width: 100%;
+    max-width: 100vw;
+    overflow: hidden;
+    padding-bottom: 0;
+  }
+
+  .desktop-only-action,
+  .brand-text {
+    display: none !important;
+  }
+
+  .mobile-only-action {
+    display: inline-flex;
+  }
+
+  .topbar {
+    position: relative;
+    flex-shrink: 0;
+    width: 100%;
+    max-width: 100vw;
+  }
+
+  .topbar-inner {
+    padding: 10px 14px;
+    gap: 8px;
+  }
+
+  .brand-mark {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+  }
+
+  .topbar-actions {
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .topbar .icon-btn {
+    height: 38px;
+    min-width: 38px;
+    padding: 0 11px;
+    border-radius: 10px;
+  }
+
+  .app-scroll-body {
+    flex: 1 1 0%;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    width: 100%;
+    max-width: 100vw;
+  }
+
+  .mobile-view-switch-wrap {
+    display: block;
+    padding: 10px 12px 2px;
+  }
+
+  .mobile-view-switch {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 12px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-hairline);
+  }
+
+  .mobile-view-switch button {
+    height: 34px;
+    border: none;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 13px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+
+  .mobile-view-switch button.active {
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .mobile-tab-badge {
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #FFFFFF;
+    font-size: 11px;
+    display: inline-grid;
+    place-items: center;
+  }
+
+  .workspace {
+    display: block;
+    padding: 10px 12px 18px;
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .workspace[data-mobile-pane='schedule'] .workspace-calendar-pane {
+    display: none;
+  }
+
+  .workspace[data-mobile-pane='calendar'] .workspace-schedule-pane {
+    display: none;
+  }
+
+  .day-hero {
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 12px;
+    padding-bottom: 10px;
+  }
+
+  .day-heading {
+    font-size: 26px;
+  }
+
+  .voice-dock-wrap {
+    position: relative;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    flex-shrink: 0;
+    width: 100%;
+    max-width: 100vw;
+    padding: 8px 10px calc(10px + env(safe-area-inset-bottom, 0px));
+    background: var(--bg-elevated);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-top: 1px solid var(--border-hairline);
+    gap: 6px;
+  }
+
+  .voice-dock-wrap .example-chips {
+    display: none;
+  }
+
+  .voice-dock {
+    border-radius: 14px;
+    padding: 6px 8px;
+    gap: 8px;
+  }
+
+  .mic-orb {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+  }
+
+  .command-input {
+    font-size: 14px;
+    min-width: 0;
+  }
+}
+
+@media (max-width: 680px) {
+  .modal-backdrop {
+    padding: 8px;
+  }
+
+  .modal-card {
+    padding: 16px 14px;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: hidden;
+    border-radius: 16px;
+  }
+
+  .modal-title {
+    font-size: 21px;
+  }
+
+  .settings-shell {
+    width: 100%;
+    max-width: 100%;
+    height: 92dvh;
+    overflow: hidden;
+  }
+
+  .settings-content,
+  .settings-pane-body {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: hidden;
+    min-width: 0;
+  }
+
+  .settings-pane-header {
+    padding: 14px 14px 12px;
+  }
+
+  .settings-pane-body {
+    padding: 14px;
+  }
+
+  .settings-footer {
+    padding: 10px 14px;
+    gap: 8px;
+  }
+
+  .setting-row-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .setting-row-card .icon-btn {
+    align-self: flex-start;
+  }
+
+  .setting-block-card {
+    padding: 12px;
+    min-width: 0;
+  }
+
+  .setting-select {
+    width: 100%;
+  }
+
+  .setting-select-row {
+    width: 100%;
+  }
+
+  .setting-select-row .select-input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .modal-grid-2,
+  .modal-grid-3,
+  .modal-grid-wallpaper {
+    grid-template-columns: 1fr;
+  }
+
+  .modal-grid-personal {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .modal-grid-personal > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  .modal-grid-alarm {
+    grid-template-columns: 1fr auto;
+  }
+
+  .modal-grid-alarm > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  .field-group,
+  .text-input,
+  .select-input,
+  textarea {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .shortcut-cheat-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .snapshot-row {
+    flex-direction: column;
+    align-items: flex-start;
   }
 }

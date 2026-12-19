@@ -52,7 +52,13 @@ import {
   startBrowserSpeechSession,
   startRecordedSpeechSession,
 } from './services/speech';
-import { applyThemeToDocument, DEFAULT_CATEGORY_COLORS, isColorDark, THEME_PRESETS } from './styles/themes';
+import {
+  applyThemeToDocument,
+  DEFAULT_CATEGORY_COLORS,
+  isColorDark,
+  resolveThemeConfig,
+  THEME_PRESETS,
+} from './styles/themes';
 import { ActiveAlarm, AppSettings, CalendarViewMode, DayTemplate, ParsedTaskDraft, PersonalKind, QuickAlarmItem, TaskItem, VoiceTriageItem } from './types';
 import { downloadTextFile, exportTasksToIcs, parseIcsToTasks } from './utils/ics';
 import { occursOnDate, projectTaskToDate, toDateKey } from './utils/recurrence';
@@ -92,15 +98,17 @@ interface PendingPersonalPrompt {
   startIso: string;
 }
 
+const DEFAULT_DARK_PRESET = THEME_PRESETS.find((p) => p.id === 'starry-night') ?? THEME_PRESETS[0];
+
 const DEFAULT_SETTINGS: AppSettings = {
   geminiApiKey: import.meta.env.VITE_GEMINI_API_KEY || '',
   defaultReminderMinutes: 15,
   voiceConfirmation: true,
   soundFeedback: true,
   alarmTone: 'chime',
-  theme: 'light',
-  themePreset: 'warm-paper',
-  customTheme: { ...THEME_PRESETS[0].config },
+  theme: 'dark',
+  themePreset: DEFAULT_DARK_PRESET.id,
+  customTheme: { ...DEFAULT_DARK_PRESET.config },
   categoryColors: { ...DEFAULT_CATEGORY_COLORS },
   country: 'IN',
   enableMorningBriefing: true,
@@ -229,6 +237,7 @@ export function App() {
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
   const [calendarView, setCalendarView] = useState<CalendarViewMode>(() => loadSettings().defaultCalendarView);
   const [activeTab, setActiveTab] = useState<TaskFilterTab>('day');
+  const [mobilePane, setMobilePane] = useState<'schedule' | 'calendar'>('schedule');
   const [now, setNow] = useState<Date>(() => new Date());
 
   const [inputValue, setInputValue] = useState('');
@@ -1296,34 +1305,21 @@ export function App() {
         onToggleTheme={() =>
           setSettings((s) => {
             const currentlyDark = isColorDark(s.customTheme.canvas);
-            const nextPreset = currentlyDark
-              ? THEME_PRESETS.find((p) => p.id === 'warm-paper')!
-              : THEME_PRESETS.find((p) => p.id === 'starry-night')!;
+            const nextMode: 'light' | 'dark' = currentlyDark ? 'light' : 'dark';
+            const nextConfig = resolveThemeConfig(s.themePreset, nextMode);
             return {
               ...s,
-              theme: nextPreset.isDark ? 'dark' : 'light',
-              themePreset: nextPreset.id,
-              customTheme: { ...nextPreset.config },
+              theme: nextMode,
+              customTheme: {
+                ...nextConfig,
+                backgroundImage: s.customTheme.backgroundImage,
+                backgroundBlur: s.customTheme.backgroundBlur,
+                backgroundDim: s.customTheme.backgroundDim,
+              },
             };
           })
         }
         onOpenSettings={() => setSettingsOpen(true)}
-      />
-
-      <MorningBrief
-        bannerVisible={settings.enableMorningBriefing && briefBannerVisible}
-        detailsOpen={briefDetailsOpen}
-        tasks={tasks}
-        now={now}
-        dayStartHour={settings.dayStartHour}
-        dayEndHour={settings.dayEndHour}
-        onOpenDetails={() => {
-          setBriefDetailsOpen(true);
-          markBriefSeenToday();
-        }}
-        onDismissBanner={markBriefSeenToday}
-        onCloseDetails={() => setBriefDetailsOpen(false)}
-        onSpeakBrief={(summary) => speakText(summary, true)}
       />
 
       <AlarmOverlay
@@ -1333,8 +1329,49 @@ export function App() {
         onMarkDone={handleMarkDoneFromAlarm}
       />
 
-      <main className="workspace">
-        <div>
+      <div className="app-scroll-body">
+        <MorningBrief
+          bannerVisible={settings.enableMorningBriefing && briefBannerVisible}
+          detailsOpen={briefDetailsOpen}
+          tasks={tasks}
+          now={now}
+          dayStartHour={settings.dayStartHour}
+          dayEndHour={settings.dayEndHour}
+          onOpenDetails={() => {
+            setBriefDetailsOpen(true);
+            markBriefSeenToday();
+          }}
+          onDismissBanner={markBriefSeenToday}
+          onCloseDetails={() => setBriefDetailsOpen(false)}
+          onSpeakBrief={(summary) => speakText(summary, true)}
+        />
+
+        <div className="mobile-view-switch-wrap">
+          <div className="mobile-view-switch" role="tablist" aria-label="Workspace view">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mobilePane === 'schedule'}
+              className={mobilePane === 'schedule' ? 'active' : ''}
+              onClick={() => setMobilePane('schedule')}
+            >
+              <span>Schedule</span>
+              {dayPendingCount > 0 && <span className="mobile-tab-badge">{dayPendingCount}</span>}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mobilePane === 'calendar'}
+              className={mobilePane === 'calendar' ? 'active' : ''}
+              onClick={() => setMobilePane('calendar')}
+            >
+              <span>Calendar</span>
+            </button>
+          </div>
+        </div>
+
+        <main className="workspace" data-mobile-pane={mobilePane}>
+          <div className="workspace-schedule-pane">
           <div className="day-hero">
             <div>
               <h1 className="day-heading">
@@ -1531,24 +1568,28 @@ export function App() {
           />
         </div>
 
-        <CalendarPanel
-          tasks={tasks}
-          selectedDate={selectedDate}
-          now={now}
-          viewMode={calendarView}
-          onChangeViewMode={setCalendarView}
-          onSelectDate={(d) => {
-            setSelectedDate(d);
-            setActiveTab('day');
-          }}
-          onSelectTask={openEditEventModal}
-          onQuickCreateOnDate={openNewEventModal}
-          onRescheduleTask={handleRescheduleTask}
-          onDropTaskToSlot={handleDropTaskToSlot}
-          onOpenFreeSlots={() => setFreeSlotsOpen(true)}
-          onOpenTemplates={() => setTemplatesOpen(true)}
-        />
+        <div className="workspace-calendar-pane">
+          <CalendarPanel
+            tasks={tasks}
+            selectedDate={selectedDate}
+            now={now}
+            viewMode={calendarView}
+            onChangeViewMode={setCalendarView}
+            onSelectDate={(d) => {
+              setSelectedDate(d);
+              setActiveTab('day');
+              setMobilePane('schedule');
+            }}
+            onSelectTask={openEditEventModal}
+            onQuickCreateOnDate={openNewEventModal}
+            onRescheduleTask={handleRescheduleTask}
+            onDropTaskToSlot={handleDropTaskToSlot}
+            onOpenFreeSlots={() => setFreeSlotsOpen(true)}
+            onOpenTemplates={() => setTemplatesOpen(true)}
+          />
+        </div>
       </main>
+      </div>
 
       <VoiceDock
         inputValue={inputValue}

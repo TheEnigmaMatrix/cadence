@@ -301,7 +301,7 @@ export function EventModal({
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: 10 }}>
+          <div className="modal-grid-2">
             <div className="field-group">
               <label className="field-label" htmlFor="ev-location">
                 Location (optional)
@@ -334,7 +334,7 @@ export function EventModal({
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1fr', gap: 10 }}>
+          <div className="modal-grid-3">
             <div className="field-group">
               <label className="field-label" htmlFor="ev-date">
                 Date
@@ -376,7 +376,7 @@ export function EventModal({
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <div className="modal-grid-2">
             <div className="field-group">
               <label className="field-label" htmlFor="ev-cat">
                 Type
@@ -432,7 +432,7 @@ export function EventModal({
             </div>
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 14 }}>
+          <div className="modal-grid-2" style={{ marginBottom: 14 }}>
             <label className="inline-check-item" style={{ padding: '8px 10px', border: '1px solid var(--border-hairline)', borderRadius: 6, background: 'var(--bg-canvas)' }}>
               <input
                 type="checkbox"

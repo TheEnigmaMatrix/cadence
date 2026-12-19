@@ -219,7 +219,7 @@ export function ClockModal({
 
         {tab === 'alarm' && (
           <div className="clock-pane" style={{ alignItems: 'stretch' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr auto', gap: 8 }}>
+            <div className="modal-grid-alarm">
               <input
                 type="time"
                 className="text-input mono"

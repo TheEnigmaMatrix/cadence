@@ -185,13 +185,18 @@ export function SpotlightTour({ open, onFinish, onSkip }: SpotlightTourProps) {
     }
 
     const measure = () => {
-      const el = document.querySelector(`[data-tour="${currentStep.target}"]`) as HTMLElement | null;
-      if (!el) {
+      let el = document.querySelector(`[data-tour="${currentStep.target}"]`) as HTMLElement | null;
+      let r = el ? el.getBoundingClientRect() : null;
+      if (!el || !r || (r.width === 0 && r.height === 0)) {
+        el = document.querySelector('[data-tour="tools-btn"]') as HTMLElement | null;
+        r = el ? el.getBoundingClientRect() : null;
+      }
+      if (!el || !r || (r.width === 0 && r.height === 0)) {
         setRect(null);
         return;
       }
       el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      const r = el.getBoundingClientRect();
+      r = el.getBoundingClientRect();
       setRect({
         top: r.top - 6,
         left: r.left - 6,

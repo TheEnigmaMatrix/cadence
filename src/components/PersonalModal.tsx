@@ -134,7 +134,7 @@ export function PersonalModal({
         </div>
 
         <form onSubmit={handleSubmit} className="setting-block-card" style={{ marginBottom: 12 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 145px 132px', gap: 8 }}>
+          <div className="modal-grid-personal">
             <input
               type="text"
               className="text-input"
@@ -173,7 +173,7 @@ export function PersonalModal({
             />
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
             {kind === 'birthday' || kind === 'anniversary' || kind === 'occasion' ? (
               <label className="inline-check-item" style={{ fontSize: 12 }}>
                 <input

@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   Image as ImageIcon,
+  Moon,
   Palette,
   QrCode,
   RotateCcw,
@@ -14,6 +15,7 @@ import {
   SlidersHorizontal,
   Smartphone,
   Sparkles,
+  Sun,
   Trash2,
   Upload,
   Volume2,
@@ -25,7 +27,13 @@ import { ChangeEvent, useEffect, useRef, useState } from 'react';
 import { getUpcomingAlarmSummary, playAlarmBurst, requestNotificationPermission } from '../services/alarms';
 import { getAiMode } from '../services/aiEndpoint';
 import { isNativeAndroidRuntime, openAndroidAlarmSettings } from '../services/androidBridge';
-import { CATEGORY_COLOR_PALETTES, resizeWallpaperToDataUrl, THEME_PRESETS } from '../styles/themes';
+import {
+  CATEGORY_COLOR_PALETTES,
+  isColorDark,
+  resizeWallpaperToDataUrl,
+  resolveThemeConfig,
+  THEME_PRESETS,
+} from '../styles/themes';
 import {
   AlarmTone,
   AppSettings,
@@ -180,15 +188,19 @@ export function SettingsModal({
     });
   };
 
-  const selectThemePreset = (presetId: ThemePresetId) => {
+  const activeAppearanceMode: 'light' | 'dark' = isColorDark(settings.customTheme.canvas) ? 'dark' : 'light';
+
+  const selectThemePreset = (presetId: ThemePresetId, modeOverride?: 'light' | 'dark') => {
     const found = THEME_PRESETS.find((p) => p.id === presetId);
     if (!found) return;
+    const mode = modeOverride ?? activeAppearanceMode;
+    const nextConfig = resolveThemeConfig(found.id, mode);
     onUpdate({
       ...settings,
       themePreset: found.id,
-      theme: found.isDark ? 'dark' : 'light',
+      theme: mode,
       customTheme: {
-        ...found.config,
+        ...nextConfig,
         backgroundImage: settings.customTheme.backgroundImage,
         backgroundBlur: settings.customTheme.backgroundBlur,
         backgroundDim: settings.customTheme.backgroundDim,
@@ -324,8 +336,7 @@ export function SettingsModal({
                     <div className="toggle-desc">Choose which view opens when you launch Cadence.</div>
                   </div>
                   <select
-                    className="select-input"
-                    style={{ width: 140 }}
+                    className="select-input setting-select"
                     value={settings.defaultCalendarView}
                     onChange={(e) => setField('defaultCalendarView', e.target.value as CalendarViewMode)}
                   >
@@ -341,8 +352,7 @@ export function SettingsModal({
                     <div className="toggle-desc">Used to infer local dates like Independence Day (Aug 15 vs Jul 4).</div>
                   </div>
                   <select
-                    className="select-input"
-                    style={{ width: 165 }}
+                    className="select-input setting-select"
                     value={settings.country}
                     onChange={(e) => setField('country', e.target.value as AppSettings['country'])}
                   >
@@ -437,31 +447,59 @@ export function SettingsModal({
 
             {activeTab === 'appearance' && (
               <div className="settings-stack">
+                <div className="setting-row-card">
+                  <div style={{ flex: 1 }}>
+                    <div className="toggle-title">Color Mode</div>
+                    <div className="toggle-desc">
+                      Switch every curated theme between crisp Light Mode and Dark Mode.
+                    </div>
+                  </div>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={activeAppearanceMode === 'dark' ? 'active' : ''}
+                      onClick={() => selectThemePreset(settings.themePreset, 'dark')}
+                    >
+                      <Moon size={13} />
+                      <span>Dark</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={activeAppearanceMode === 'light' ? 'active' : ''}
+                      onClick={() => selectThemePreset(settings.themePreset, 'light')}
+                    >
+                      <Sun size={13} />
+                      <span>Light</span>
+                    </button>
+                  </div>
+                </div>
+
                 <div className="setting-block-card">
                   <div className="toggle-title" style={{ marginBottom: 10 }}>
-                    Curated Themes
+                    Curated Themes ({activeAppearanceMode === 'dark' ? 'Dark' : 'Light'} Mode)
                   </div>
                   <div className="theme-swatch-grid">
                     {THEME_PRESETS.map((preset) => {
                       const active = settings.themePreset === preset.id;
+                      const preview = activeAppearanceMode === 'dark' ? preset.darkConfig : preset.lightConfig;
                       return (
                         <button
                           key={preset.id}
                           type="button"
                           className={`theme-swatch-card ${active ? 'active' : ''}`}
-                          onClick={() => selectThemePreset(preset.id)}
+                          onClick={() => selectThemePreset(preset.id, activeAppearanceMode)}
                         >
                           <div
                             className="theme-swatch-preview"
-                            style={{ background: preset.config.canvas, borderColor: preset.config.accent }}
+                            style={{ background: preview.canvas, borderColor: preview.accent }}
                           >
                             <span
                               className="theme-preview-surface"
-                              style={{ background: preset.config.surface }}
+                              style={{ background: preview.surface }}
                             />
                             <span
                               className="theme-preview-dot"
-                              style={{ background: preset.config.accent }}
+                              style={{ background: preview.accent }}
                             />
                           </div>
                           <div className="theme-swatch-name">{preset.name}</div>
@@ -516,7 +554,7 @@ export function SettingsModal({
                   </div>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+                <div className="modal-grid-3">
                   <div className="setting-block-card" style={{ padding: 11 }}>
                     <label className="field-label" htmlFor="theme-effect">
                       Atmosphere
@@ -610,7 +648,7 @@ export function SettingsModal({
                   </div>
 
                   {settings.customTheme.backgroundImage && (
-                    <div style={{ display: 'grid', gridTemplateColumns: '76px 1fr 1fr', gap: 12, alignItems: 'center', marginTop: 12 }}>
+                    <div className="modal-grid-wallpaper">
                       <img
                         src={settings.customTheme.backgroundImage}
                         alt="Selected wallpaper preview"
@@ -704,7 +742,7 @@ export function SettingsModal({
                   <div className="toggle-title" style={{ marginBottom: 10 }}>
                     Daily Anchor Hours
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12 }}>
+                  <div className="modal-grid-2">
                     <div className="field-group" style={{ marginBottom: 0 }}>
                       <label className="field-label" htmlFor="wake-time">
                         Wake up
@@ -761,7 +799,7 @@ export function SettingsModal({
                   <div className="toggle-desc" style={{ marginBottom: 10 }}>
                     Heavy tasks like studying or deep work are automatically slotted here when no time is specified.
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                  <div className="modal-grid-2">
                     <div className="field-group" style={{ marginBottom: 0 }}>
                       <label className="field-label" htmlFor="peak-start">
                         From
@@ -870,8 +908,7 @@ export function SettingsModal({
                     <div className="toggle-desc">How early Cadence alerts you before a task or deadline begins.</div>
                   </div>
                   <select
-                    className="select-input"
-                    style={{ width: 155 }}
+                    className="select-input setting-select"
                     value={settings.defaultReminderMinutes}
                     onChange={(e) => setField('defaultReminderMinutes', Number(e.target.value))}
                   >
@@ -888,10 +925,9 @@ export function SettingsModal({
                     <div className="toggle-title">Alarm Tone</div>
                     <div className="toggle-desc">Synthesized chime played when a task or reminder fires.</div>
                   </div>
-                  <div style={{ display: 'flex', gap: 6 }}>
+                  <div className="setting-select-row">
                     <select
-                      className="select-input"
-                      style={{ width: 145 }}
+                      className="select-input setting-select"
                       value={settings.alarmTone}
                       onChange={(e) => setField('alarmTone', e.target.value as AlarmTone)}
                     >
@@ -1098,7 +1134,7 @@ export function SettingsModal({
                       </div>
                     )}
 
-                    <div style={{ flex: 1, minWidth: 190 }}>
+                    <div style={{ flex: 1, minWidth: 0, width: '100%' }}>
                       <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
                         {qrMode === 'lan' ? 'Open on your phone (same Wi-Fi):' : 'Offline Sync Snapshot Link:'}
                       </div>
