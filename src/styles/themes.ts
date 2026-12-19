@@ -29,13 +29,15 @@ export interface ThemePreset {
   tagline: string;
   isDark: boolean;
   config: CustomThemeConfig;
+  lightConfig: CustomThemeConfig;
+  darkConfig: CustomThemeConfig;
 }
 
 export const THEME_PRESETS: ThemePreset[] = [
   {
     id: 'warm-paper',
     name: 'Warm Vintage',
-    tagline: 'Original Swiss paper & vermilion',
+    tagline: 'Editorial Swiss paper & vermilion',
     isDark: false,
     config: {
       canvas: '#F6F5F0',
@@ -46,17 +48,53 @@ export const THEME_PRESETS: ThemePreset[] = [
       fontStyle: 'editorial',
       effect: 'none',
     },
+    lightConfig: {
+      canvas: '#F6F5F0',
+      surface: '#FFFFFF',
+      accent: '#D94E28',
+      text: '#181715',
+      radius: 'balanced',
+      fontStyle: 'editorial',
+      effect: 'none',
+    },
+    darkConfig: {
+      canvas: '#141311',
+      surface: '#1F1D19',
+      accent: '#EA6944',
+      text: '#F2EFE9',
+      radius: 'balanced',
+      fontStyle: 'editorial',
+      effect: 'none',
+    },
   },
   {
     id: 'sakura-hearts',
     name: 'Sakura Hearts',
-    tagline: 'Cute blush pink & floating hearts',
+    tagline: 'Blush rose & floating hearts',
     isDark: false,
     config: {
       canvas: '#FCEEF3',
       surface: '#FFFFFF',
       accent: '#E64980',
       text: '#361926',
+      radius: 'soft',
+      fontStyle: 'clean',
+      effect: 'hearts',
+    },
+    lightConfig: {
+      canvas: '#FCEEF3',
+      surface: '#FFFFFF',
+      accent: '#E64980',
+      text: '#361926',
+      radius: 'soft',
+      fontStyle: 'clean',
+      effect: 'hearts',
+    },
+    darkConfig: {
+      canvas: '#1C1017',
+      surface: '#291822',
+      accent: '#F472B6',
+      text: '#FCEEF5',
       radius: 'soft',
       fontStyle: 'clean',
       effect: 'hearts',
@@ -76,6 +114,24 @@ export const THEME_PRESETS: ThemePreset[] = [
       fontStyle: 'clean',
       effect: 'snowflakes',
     },
+    lightConfig: {
+      canvas: '#EDF3FA',
+      surface: '#FFFFFF',
+      accent: '#2B7DE9',
+      text: '#132238',
+      radius: 'balanced',
+      fontStyle: 'clean',
+      effect: 'snowflakes',
+    },
+    darkConfig: {
+      canvas: '#0E1624',
+      surface: '#162236',
+      accent: '#5CA2FA',
+      text: '#EAF2FD',
+      radius: 'balanced',
+      fontStyle: 'clean',
+      effect: 'snowflakes',
+    },
   },
   {
     id: 'starry-night',
@@ -91,11 +147,29 @@ export const THEME_PRESETS: ThemePreset[] = [
       fontStyle: 'editorial',
       effect: 'stars',
     },
+    lightConfig: {
+      canvas: '#EFF2FA',
+      surface: '#FFFFFF',
+      accent: '#D97706',
+      text: '#181C2E',
+      radius: 'balanced',
+      fontStyle: 'editorial',
+      effect: 'stars',
+    },
+    darkConfig: {
+      canvas: '#10131D',
+      surface: '#191E2D',
+      accent: '#E89B3C',
+      text: '#F2EFE9',
+      radius: 'balanced',
+      fontStyle: 'editorial',
+      effect: 'stars',
+    },
   },
   {
     id: 'botanical-sage',
     name: 'Botanical Sage',
-    tagline: 'Calm green & drifting leaves',
+    tagline: 'Calm forest green & drifting leaves',
     isDark: false,
     config: {
       canvas: '#F0F6F2',
@@ -106,13 +180,49 @@ export const THEME_PRESETS: ThemePreset[] = [
       fontStyle: 'editorial',
       effect: 'leaves',
     },
+    lightConfig: {
+      canvas: '#F0F6F2',
+      surface: '#FFFFFF',
+      accent: '#2B7A56',
+      text: '#15251C',
+      radius: 'soft',
+      fontStyle: 'editorial',
+      effect: 'leaves',
+    },
+    darkConfig: {
+      canvas: '#101A14',
+      surface: '#18271E',
+      accent: '#4ADE80',
+      text: '#ECF7F0',
+      radius: 'soft',
+      fontStyle: 'editorial',
+      effect: 'leaves',
+    },
   },
   {
     id: 'anime-twilight',
     name: 'Anime Twilight',
-    tagline: 'Dusk sky & drifting sakura blossoms',
+    tagline: 'Twilight sky & drifting sakura blossoms',
     isDark: true,
     config: {
+      canvas: '#1A152B',
+      surface: '#241E3C',
+      accent: '#FF6B9D',
+      text: '#F7F1FC',
+      radius: 'soft',
+      fontStyle: 'clean',
+      effect: 'blossoms',
+    },
+    lightConfig: {
+      canvas: '#F5EFFC',
+      surface: '#FFFFFF',
+      accent: '#DB2777',
+      text: '#26173B',
+      radius: 'soft',
+      fontStyle: 'clean',
+      effect: 'blossoms',
+    },
+    darkConfig: {
       canvas: '#1A152B',
       surface: '#241E3C',
       accent: '#FF6B9D',
@@ -136,8 +246,31 @@ export const THEME_PRESETS: ThemePreset[] = [
       fontStyle: 'clean',
       effect: 'blocks',
     },
+    lightConfig: {
+      canvas: '#EEF4EB',
+      surface: '#FFFFFF',
+      accent: '#2F8F29',
+      text: '#192415',
+      radius: 'sharp',
+      fontStyle: 'clean',
+      effect: 'blocks',
+    },
+    darkConfig: {
+      canvas: '#1B2019',
+      surface: '#262D23',
+      accent: '#56B847',
+      text: '#EDF5EA',
+      radius: 'sharp',
+      fontStyle: 'clean',
+      effect: 'blocks',
+    },
   },
 ];
+
+export function resolveThemeConfig(presetId: ThemePresetId, mode: 'light' | 'dark'): CustomThemeConfig {
+  const found = THEME_PRESETS.find((p) => p.id === presetId) ?? THEME_PRESETS[0];
+  return mode === 'dark' ? found.darkConfig : found.lightConfig;
+}
 
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
   const clean = hex.replace('#', '');

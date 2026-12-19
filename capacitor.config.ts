@@ -4,7 +4,7 @@ const config = {
   webDir: 'dist',
   android: {
     allowMixedContent: false,
-    backgroundColor: '#F6F5F0',
+    backgroundColor: '#0F1219',
   },
 };
 

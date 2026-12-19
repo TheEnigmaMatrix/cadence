@@ -41,7 +41,7 @@ esbuild.buildSync({
       import { buildHardAlarmChallenge } from './src/components/AlarmOverlay';
       import { describePieWedgePath } from './src/components/FocusZenOverlay';
       import { TOUR_STEPS } from './src/components/SpotlightTour';
-      import { applyThemeToDocument, DEFAULT_CATEGORY_COLORS, THEME_PRESETS } from './src/styles/themes';
+      import { applyThemeToDocument, DEFAULT_CATEGORY_COLORS, isColorDark, resolveThemeConfig, THEME_PRESETS } from './src/styles/themes';
       import { DAY_TEMPLATES } from './src/data/dayTemplates';
       import App, { hydrateStoredTasks } from './src/App';
 
@@ -228,6 +228,10 @@ esbuild.buildSync({
         assert.ok(qr.startsWith('data:image/png;base64,'));
 
         assert.equal(THEME_PRESETS.length, 7);
+        for (const preset of THEME_PRESETS) {
+          assert.equal(isColorDark(resolveThemeConfig(preset.id, 'dark').canvas), true, preset.id + ' must have dark mode');
+          assert.equal(isColorDark(resolveThemeConfig(preset.id, 'light').canvas), false, preset.id + ' must have light mode');
+        }
         assert.equal(DAY_TEMPLATES.length, 3);
 
         const html = renderToString(React.createElement(App));
