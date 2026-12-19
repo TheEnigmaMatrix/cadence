@@ -1,18 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <defs>
-    <radialGradient id="bg" cx="35%" cy="25%" r="80%">
+    <radialGradient id="bg" cx="30%" cy="22%" r="85%">
       <stop offset="0%" stop-color="#1E273B" />
-      <stop offset="100%" stop-color="#0B0F17" />
+      <stop offset="100%" stop-color="#090D14" />
     </radialGradient>
     <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#FF7852" />
+      <stop offset="0%" stop-color="#FF7F56" />
       <stop offset="100%" stop-color="#D94E28" />
     </linearGradient>
   </defs>
   <rect width="64" height="64" rx="16" fill="url(#bg)" />
-  <circle cx="32" cy="32" r="20" fill="#131926" stroke="#2D374E" stroke-width="2" />
-  <path d="M32 12 A20 20 0 0 1 50.8 38.8" fill="none" stroke="url(#accent)" stroke-width="3.4" stroke-linecap="round" />
-  <path d="M32 20 V32" fill="none" stroke="#F6F5F0" stroke-width="3.8" stroke-linecap="round" />
-  <path d="M32 32 L41 38" fill="none" stroke="#FF6B42" stroke-width="3.8" stroke-linecap="round" />
-  <circle cx="32" cy="32" r="2.8" fill="#FF6B42" />
+  <rect x="13" y="15" width="38" height="36" rx="9" fill="#131927" stroke="#313E59" stroke-width="2.2" />
+  <path d="M13 24.5C13 19.5 17 15 22 15H42C47 15 51 19.5 51 24.5V26H13V24.5Z" fill="url(#accent)" />
+  <line x1="23" y1="11.5" x2="23" y2="18" stroke="#F6F5F0" stroke-width="3" stroke-linecap="round" />
+  <line x1="41" y1="11.5" x2="41" y2="18" stroke="#F6F5F0" stroke-width="3" stroke-linecap="round" />
+  <line x1="23" y1="35" x2="23" y2="43" stroke="#FF7852" stroke-width="4" stroke-linecap="round" />
+  <line x1="32" y1="31" x2="32" y2="43" stroke="#F6F5F0" stroke-width="4" stroke-linecap="round" />
+  <line x1="41" y1="34" x2="41" y2="43" stroke="#FF7852" stroke-width="4" stroke-linecap="round" />
 </svg>

@@ -3687,6 +3687,35 @@ textarea {
     font-size: 14px;
     min-width: 0;
   }
+
+  .voice-dock .send-btn {
+    padding: 0 11px;
+    height: 40px;
+    min-width: 40px;
+  }
+
+  .voice-dock .send-btn span {
+    display: none;
+  }
+
+  .task-card {
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    padding: 12px;
+  }
+
+  .task-body {
+    flex: 1 1 200px;
+  }
+
+  .task-actions {
+    width: 100%;
+    justify-content: flex-end;
+    padding-top: 6px;
+    margin-top: 2px;
+    border-top: 1px solid var(--border-hairline);
+    opacity: 0.92;
+  }
 }
 
 @media (max-width: 680px) {
