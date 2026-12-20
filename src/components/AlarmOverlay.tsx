@@ -1,6 +1,6 @@
 import { format } from 'date-fns';
 import { BellRing, Check, Clock, ShieldAlert, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActiveAlarm } from '../types';
 
 interface AlarmOverlayProps {
@@ -31,46 +31,18 @@ export function buildHardAlarmChallenge(seed?: number): HardAlarmChallenge {
 export function AlarmOverlay({ alarm, onDismiss, onSnooze, onMarkDone }: AlarmOverlayProps) {
   const [challenge, setChallenge] = useState<HardAlarmChallenge>(() => buildHardAlarmChallenge());
   const [answerInput, setAnswerInput] = useState('');
-  const [holdProgress, setHoldProgress] = useState(0);
-  const holdTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!alarm) return;
     setChallenge(buildHardAlarmChallenge());
     setAnswerInput('');
-    setHoldProgress(0);
   }, [alarm?.id]);
-
-  useEffect(() => {
-    return () => {
-      if (holdTimerRef.current) window.clearInterval(holdTimerRef.current);
-    };
-  }, []);
 
   if (!alarm) return null;
 
   const isHardLocked = Boolean(alarm.isHard);
   const solvedMath = isHardLocked && Number(answerInput.trim()) === challenge.answer;
   const canDismiss = !isHardLocked || solvedMath;
-
-  const startHold = () => {
-    if (holdTimerRef.current) window.clearInterval(holdTimerRef.current);
-    const start = Date.now();
-    holdTimerRef.current = window.setInterval(() => {
-      const pct = Math.min(100, ((Date.now() - start) / 1400) * 100);
-      setHoldProgress(pct);
-      if (pct >= 100) {
-        if (holdTimerRef.current) window.clearInterval(holdTimerRef.current);
-        onDismiss();
-      }
-    }, 40);
-  };
-
-  const stopHold = () => {
-    if (holdTimerRef.current) window.clearInterval(holdTimerRef.current);
-    holdTimerRef.current = null;
-    setHoldProgress(0);
-  };
 
   return (
     <div className="alarm-overlay" role="alertdialog" aria-live="assertive">
@@ -111,7 +83,7 @@ export function AlarmOverlay({ alarm, onDismiss, onSnooze, onMarkDone }: AlarmOv
       {isHardLocked && (
         <div className="hard-alarm-challenge">
           <div style={{ fontSize: 11.5, opacity: 0.88 }}>
-            Solve <strong className="mono">{challenge.prompt}</strong> or hold to dismiss:
+            Solve <strong className="mono">{challenge.prompt}</strong> to unlock &amp; silence:
           </div>
           <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
             <input
@@ -123,33 +95,33 @@ export function AlarmOverlay({ alarm, onDismiss, onSnooze, onMarkDone }: AlarmOv
               placeholder="Answer"
               aria-label="Hard alarm math answer"
             />
-            <button
-              type="button"
-              className="alarm-btn"
-              onPointerDown={startHold}
-              onPointerUp={stopHold}
-              onPointerLeave={stopHold}
-              onPointerCancel={stopHold}
-              style={{
-                flex: 1,
-                background:
-                  holdProgress > 0
-                    ? `linear-gradient(90deg, rgba(232,99,63,0.7) ${holdProgress}%, rgba(255,255,255,0.14) ${holdProgress}%)`
-                    : undefined,
-              }}
-            >
-              {holdProgress > 0 ? `Holding ${Math.round(holdProgress)}%` : 'Hold 1.5s to Unlock'}
-            </button>
+            {canDismiss && (
+              <button type="button" className="alarm-btn primary" onClick={onDismiss}>
+                Unlock &amp; Stop
+              </button>
+            )}
           </div>
         </div>
       )}
 
       <div className="alarm-btn-row">
-        <button type="button" className="alarm-btn primary" onClick={() => onMarkDone(alarm.taskId)}>
+        <button
+          type="button"
+          className="alarm-btn primary"
+          disabled={!canDismiss}
+          style={!canDismiss ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
+          onClick={() => onMarkDone(alarm.taskId)}
+        >
           <Check size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
           Mark Done
         </button>
-        <button type="button" className="alarm-btn" onClick={() => onSnooze(10)}>
+        <button
+          type="button"
+          className="alarm-btn"
+          disabled={!canDismiss}
+          style={!canDismiss ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
+          onClick={() => onSnooze(10)}
+        >
           <Clock size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
           Snooze 10m
         </button>

@@ -206,6 +206,7 @@ export interface QuickAlarmItem {
   id: string;
   time: string;
   label: string;
+  hardAlarm?: boolean;
 }
 
 export interface ActiveAlarm {

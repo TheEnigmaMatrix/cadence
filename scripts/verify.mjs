@@ -37,7 +37,7 @@ esbuild.buildSync({
       import { getAiMode, resolveAiRequest } from './src/services/aiEndpoint';
       import { sanitizeExternalUrl, sanitizeImageDataUrl, stripDangerousKeys } from './src/utils/security';
       import { getUpcomingAlarmSummary, findDueAlarms } from './src/services/alarms';
-      import { buildWidgetSnapshotPayload, isNativeAndroidRuntime, openAndroidAlarmSettings } from './src/services/androidBridge';
+      import { buildNativeAlarmSchedulePayload, buildWidgetSnapshotPayload, isNativeAndroidRuntime, openAndroidAlarmSettings } from './src/services/androidBridge';
       import { buildHardAlarmChallenge } from './src/components/AlarmOverlay';
       import { describePieWedgePath } from './src/components/FocusZenOverlay';
       import { TOUR_STEPS } from './src/components/SpotlightTour';
@@ -449,6 +449,64 @@ esbuild.buildSync({
         assert.equal(isNativeAndroidRuntime(), true);
         assert.equal(openAndroidAlarmSettings(), true);
         delete globalThis.window.CadenceAndroid;
+
+        // 19. Multi-alarm command accuracy, passed-time rollover, math-lock preservation & quickAlarms native payload
+        const lateNight = new Date('2026-12-19T22:00:00+05:30');
+        const single1pm = parseLocally('set alarm for 1 pm', [], settings, now);
+        assert.equal(single1pm.tasks.length, 1);
+        assert.equal(new Date(single1pm.tasks[0].startIso).getHours(), 13);
+        assert.equal(single1pm.tasks[0].reminderMinutes, 0);
+
+        const multiAlarmsNight = parseLocally('set alarm for 7 am and 9 am with math problems', [], settings, lateNight);
+        assert.equal(multiAlarmsNight.tasks.length, 2);
+        assert.equal(new Date(multiAlarmsNight.tasks[0].startIso).getDate(), 20);
+        assert.equal(new Date(multiAlarmsNight.tasks[0].startIso).getHours(), 7);
+        assert.equal(new Date(multiAlarmsNight.tasks[1].startIso).getHours(), 9);
+        assert.equal(multiAlarmsNight.tasks[0].hardAlarm, true);
+        assert.equal(multiAlarmsNight.tasks[1].hardAlarm, true);
+
+        const threeAlarmsTomorrow = parseLocally('tomorrow put alarm at 1 pm, 4 pm and 7 pm with math problem', [], settings, now);
+        assert.equal(threeAlarmsTomorrow.tasks.length, 3);
+        assert.deepEqual(threeAlarmsTomorrow.tasks.map((t) => new Date(t.startIso).getHours()), [13, 16, 19]);
+        assert.ok(threeAlarmsTomorrow.tasks.every((t) => t.hardAlarm === true && t.reminderMinutes === 0));
+
+        // Passed times (1 pm & 4 pm when now=4:00 pm) roll to tomorrow while 7 pm stays tonight, all future!
+        const threeAlarmsMixed = parseLocally('put alarm at 1 pm, 4 pm and 7 pm with math problem', [], settings, now);
+        assert.equal(threeAlarmsMixed.tasks.length, 3);
+        assert.ok(threeAlarmsMixed.tasks.every((t) => new Date(t.startIso).getTime() > now.getTime()));
+        assert.deepEqual(threeAlarmsMixed.tasks.map((t) => new Date(t.startIso).getHours()), [19, 13, 16]);
+
+        // Guard against Gemini returning UTC-shifted or past timestamps on multi-alarms
+        const driftedAi = normalizeAndGuardAiCommand(
+          {
+            intent: 'create',
+            tasks: [
+              { title: 'Morning Alarm 1', startIso: '2026-12-19T07:00:00Z', endIso: '2026-12-19T07:15:00Z', hardAlarm: false },
+              { title: 'Morning Alarm 2', startIso: '2026-12-19T09:00:00Z', endIso: '2026-12-19T09:15:00Z', hardAlarm: false },
+            ],
+          },
+          'set alarm for 7 am and 9 am with math problem',
+          [],
+          settings,
+          lateNight
+        );
+        assert.equal(driftedAi.tasks.length, 2);
+        assert.equal(new Date(driftedAi.tasks[0].startIso).getHours(), 7);
+        assert.equal(new Date(driftedAi.tasks[1].startIso).getHours(), 9);
+        assert.ok(new Date(driftedAi.tasks[0].startIso).getTime() > lateNight.getTime());
+        assert.equal(driftedAi.tasks[0].hardAlarm, true);
+        assert.equal(driftedAi.tasks[1].hardAlarm, true);
+
+        // Study goal "5 math problems" stays in Flex Queue instead of falsely turning into Hard Alarm
+        const mathStudy = parseLocally('do 5 math problems today', [], settings, now);
+        assert.equal(mathStudy.tasks[0].isBacklog, true);
+        assert.equal(mathStudy.tasks[0].targetCount, 5);
+        assert.equal(mathStudy.tasks[0].hardAlarm, false);
+
+        const nativePayload = buildNativeAlarmSchedulePayload([fixedDentist], true, now.getTime(), [
+          { id: 'qa-morning', time: '07:00', label: 'Wake Up Math', hardAlarm: true },
+        ]);
+        assert.ok(nativePayload.some((a) => a.taskId === 'qa-morning' && a.isHard === true));
 
         return {
           ok: true,

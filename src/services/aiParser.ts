@@ -58,6 +58,63 @@ function nextOccurrenceOfMonthDay(now: Date, month: number, day: number): Date {
   return candidate;
 }
 
+function formatLocalIsoWithOffset(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const offsetMin = -d.getTimezoneOffset();
+  const sign = offsetMin >= 0 ? '+' : '-';
+  const absMin = Math.abs(offsetMin);
+  const offH = pad(Math.floor(absMin / 60));
+  const offM = pad(absMin % 60);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${sign}${offH}:${offM}`;
+}
+
+function wantsMathHardAlarm(raw: string): boolean {
+  const lower = raw.toLowerCase();
+  if (/\b(hard\s*alarm|force\s*wake|no\s*snooze|math\s*unlock)\b/i.test(lower)) return true;
+  const hasMathCue = /\b(math|maths|puzzle|equation|calculation)\b/i.test(lower);
+  const hasAlarmCue = /\b(alarm|alarms|wake\s*(?:me|up)|ring|with\s+math)\b/i.test(lower);
+  return hasMathCue && hasAlarmCue;
+}
+
+function isPureAlarmPhrase(raw: string): boolean {
+  return /\b(alarm|alarms|wake\s*(?:me|up))\b/i.test(raw);
+}
+
+function splitMultiCommandClauses(input: string): string[] {
+  const firstPass = input
+    .split(/(?:\s*[;,]\s*(?:and\s+)?|\s+(?:and\s+then|then)\s+|\s*&\s*)/i)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2);
+
+  const expanded: string[] = [];
+  for (const part of firstPass) {
+    const andParts = part.split(/\s+and\s+/i).map((s) => s.trim()).filter(Boolean);
+    if (andParts.length >= 2) {
+      const timedOrActionCount = andParts.filter(
+        (seg) =>
+          extractTime(seg) !== null ||
+          extractRelativeOffsetMs(seg) !== null ||
+          /^(?:set|put|add|create|remind|schedule|wake|go|study|call|buy|pick|meet)\b/i.test(seg)
+      ).length;
+      if (timedOrActionCount >= 2) {
+        expanded.push(...andParts);
+        continue;
+      }
+    }
+    expanded.push(part);
+  }
+  return expanded.filter((s) => s.length >= 2);
+}
+
+function cleanAlarmMathNoise(raw: string): string {
+  return raw
+    .replace(/\bwith\s+(?:a\s+)?(?:math|maths)\s*(?:problems?|questions?|puzzles?|challenge)?\b/gi, '')
+    .replace(/\b(?:hard\s*alarm|no\s*snooze|force\s*wake)\b/gi, '')
+    .replace(/\b(?:put|set|an?)\s+alarms?\s*(?:for|at)?\b/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 const TZ_OFFSETS_MIN: Record<string, number> = {
   UTC: 0,
   GMT: 0,
@@ -338,11 +395,16 @@ function cleanTaskTitle(raw: string): string {
       /(?:\s+(?:is|on))?\s+\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sep|october|oct|november|nov|december|dec)\b/gi,
       ''
     )
+    .replace(/\bwith\s+(?:a\s+)?(?:math|maths)\s*(?:problems?|questions?|puzzles?|challenge)?\b/gi, '')
+    .replace(/\b(?:hard\s*alarm|no\s*snooze|force\s*wake)\b/gi, '')
     .replace(/\b(UTC|GMT|EST|EDT|CST|CDT|MST|MDT|PST|PDT|BST|CET|CEST|IST|SGT|JST|AEST)\b/gi, '')
     .replace(/\s{2,}/g, ' ')
     .replace(/[.,;:\s]+$/, '')
     .trim();
 
+  if (!text || /^(?:put|set|create|add)?\s*(?:an?\s+)?alarms?$/i.test(text)) {
+    if (isPureAlarmPhrase(raw)) return 'Alarm';
+  }
   if (!text) text = raw.trim();
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
@@ -613,18 +675,30 @@ export function parseLocally(
     }
   }
 
-  // 5. Smart Timetable Multi-Task Brain Dump (when enabled)
-  const clauses = input
-    .split(/(?:\s*,\s*(?:and\s+)?|\s+(?:and\s+then|then)\s+)/i)
-    .map((s) => s.trim())
-    .filter((s) => s.length > 3);
+  // 5. Smart Timetable & Multi-Alarm Brain Dump
+  const clauses = splitMultiCommandClauses(input);
+  const globalMathHard = wantsMathHardAlarm(input);
+  const globalIsAlarm = isPureAlarmPhrase(input);
+  const hasMultipleTimedClauses = clauses.filter((c) => extractTime(c) !== null || extractRelativeOffsetMs(c) !== null).length >= 2;
 
-  if (settings.enableSmartScheduler && clauses.length >= 2) {
+  if ((settings.enableSmartScheduler || hasMultipleTimedClauses) && clauses.length >= 2) {
     let baseDay = startOfDay(now);
-    if (/\bday after tomorrow\b/i.test(lower)) baseDay = addDays(startOfDay(now), 2);
-    else if (/\btomorrow\b/i.test(lower)) baseDay = addDays(startOfDay(now), 1);
-    else {
-      baseDay = extractExplicitDate(lower, now) || extractWeekdayTarget(lower, now) || startOfDay(now);
+    let globalHasExplicitDay = false;
+    if (/\bday after tomorrow\b/i.test(lower)) {
+      baseDay = addDays(startOfDay(now), 2);
+      globalHasExplicitDay = true;
+    } else if (/\btomorrow\b/i.test(lower)) {
+      baseDay = addDays(startOfDay(now), 1);
+      globalHasExplicitDay = true;
+    } else if (/\btoday\b|\btonight\b/i.test(lower)) {
+      baseDay = startOfDay(now);
+      globalHasExplicitDay = true;
+    } else {
+      const explicitOrWeekday = extractExplicitDate(lower, now) || extractWeekdayTarget(lower, now);
+      if (explicitOrWeekday) {
+        baseDay = explicitOrWeekday;
+        globalHasExplicitDay = true;
+      }
     }
 
     const occupied = tasks
@@ -635,39 +709,87 @@ export function parseLocally(
       }));
 
     // Anchor explicit-time clauses first, then place flexible clauses around them
-    const fixedClauses: Array<{ clause: string; time: { hour: number; minute: number }; dur: number }> = [];
+    const fixedClauses: Array<{ clause: string; time?: { hour: number; minute: number }; relMs?: number; dur: number }> = [];
     const flexClauses: Array<{ clause: string; dur: number }> = [];
 
     for (const c of clauses) {
-      const t = extractTime(c);
-      const dur = extractDurationMinutes(c, 45);
-      if (t) fixedClauses.push({ clause: c, time: t, dur });
+      const relMs = extractRelativeOffsetMs(c);
+      const t = relMs === null ? extractTime(c) : null;
+      const dur = extractDurationMinutes(c, globalIsAlarm && !t ? 30 : 45);
+      if (relMs !== null) fixedClauses.push({ clause: c, relMs, dur });
+      else if (t) fixedClauses.push({ clause: c, time: t, dur });
       else flexClauses.push({ clause: c, dur });
     }
 
     const arranged: ParsedTaskDraft[] = [];
 
     for (const fc of fixedClauses) {
-      const s = setSeconds(setMinutes(setHours(baseDay, fc.time.hour), fc.time.minute), 0);
-      const e = new Date(s.getTime() + fc.dur * 60_000);
-      occupied.push({ startMs: s.getTime(), endMs: e.getTime() + 15 * 60_000 });
-      const title = cleanTaskTitle(fc.clause);
-      const isHardAnchor = /\b(dentist|doctor|flight|train|exam|interview|appointment|meeting|school|pick)\b/i.test(
-        title
-      );
-      const travel = inferTravelBufferAndLocation(fc.clause);
+      const cLower = fc.clause.toLowerCase();
+      let clauseHasExplicitDay = false;
+      let clauseDay = baseDay;
+      if (/\bday after tomorrow\b/i.test(cLower)) {
+        clauseDay = addDays(startOfDay(now), 2);
+        clauseHasExplicitDay = true;
+      } else if (/\btomorrow\b/i.test(cLower)) {
+        clauseDay = addDays(startOfDay(now), 1);
+        clauseHasExplicitDay = true;
+      } else if (/\btoday\b|\btonight\b/i.test(cLower)) {
+        clauseDay = startOfDay(now);
+        clauseHasExplicitDay = true;
+      } else {
+        const cExplicit = extractExplicitDate(cLower, now) || extractWeekdayTarget(cLower, now);
+        if (cExplicit) {
+          clauseDay = cExplicit;
+          clauseHasExplicitDay = true;
+        }
+      }
+
+      let s: Date;
+      if (fc.relMs !== undefined) {
+        s = new Date(now.getTime() + fc.relMs);
+      } else {
+        const tm = fc.time!;
+        s = setSeconds(setMinutes(setHours(clauseDay, tm.hour), tm.minute), 0);
+        if (!globalHasExplicitDay && !clauseHasExplicitDay && s.getTime() <= now.getTime() + 60_000) {
+          s = setSeconds(setMinutes(setHours(addDays(clauseDay, 1), tm.hour), tm.minute), 0);
+        }
+        const foreignTz = extractTimezoneOffsetMinutes(fc.clause);
+        if (foreignTz) {
+          const localOffsetFromUtcMins = -s.getTimezoneOffset();
+          s = new Date(s.getTime() + (localOffsetFromUtcMins - foreignTz.offsetMins) * 60_000);
+        }
+      }
+
+      const clauseIsAlarm = isPureAlarmPhrase(fc.clause) || (globalIsAlarm && cleanAlarmMathNoise(fc.clause).length <= 16);
+      const dur = clauseIsAlarm ? 15 : fc.dur;
+      const e = new Date(s.getTime() + dur * 60_000);
+      occupied.push({ startMs: s.getTime(), endMs: e.getTime() + (clauseIsAlarm ? 0 : 15 * 60_000) });
+
+      let title = cleanTaskTitle(fc.clause);
+      if (clauseIsAlarm && (title === 'Alarm' || /^\d/.test(title) || title.length < 2)) {
+        title = `Alarm (${format(s, 'h:mm a')})`;
+      }
+      const isHardAnchor =
+        globalMathHard ||
+        wantsMathHardAlarm(fc.clause) ||
+        /\b(dentist|doctor|flight|train|exam|interview|appointment|meeting|school|pick|alarm|wake)\b/i.test(
+          `${title} ${fc.clause}`
+        );
+      const travel = clauseIsAlarm ? {} : inferTravelBufferAndLocation(fc.clause);
       arranged.push({
         title,
         startIso: s.toISOString(),
         endIso: e.toISOString(),
-        reminderMinutes: settings.defaultReminderMinutes,
+        reminderMinutes: clauseIsAlarm ? 0 : settings.defaultReminderMinutes,
         alarmEnabled: true,
         isFixed: true,
-        hardAlarm: settings.enableHardAlarms && isHardAnchor,
-        emoji: inferTaskEmoji(title, 'personal'),
+        hardAlarm: Boolean(settings.enableHardAlarms && isHardAnchor),
+        emoji: clauseIsAlarm ? '⏰' : inferTaskEmoji(title, 'personal'),
         ...travel,
-        reasoning: `Anchored at ${format(s, 'h:mm a')} as requested.`,
-        category: 'personal',
+        reasoning: clauseIsAlarm
+          ? `${globalMathHard || wantsMathHardAlarm(fc.clause) ? 'Hard Math Alarm' : 'Alarm'} set for ${format(s, 'EEE, MMM d · h:mm a')}.`
+          : `Anchored at ${format(s, 'h:mm a')} as requested.`,
+        category: clauseIsAlarm ? 'deadline' : 'personal',
       });
     }
 
@@ -890,16 +1012,26 @@ export function parseLocally(
   // Personal occasion detection: Birthdays, Anniversaries, Monthly Bills, Renewals, Special Occasions
   const detectedPersonalKind = detectPersonalKindFromText(lower);
 
-  const title = cleanTaskTitle(input);
+  let title = cleanTaskTitle(input);
+  const singleIsAlarm = isPureAlarmPhrase(input);
+  if (singleIsAlarm && (title === 'Alarm' || title.length < 2)) {
+    title = `Alarm (${format(finalStart, 'h:mm a')})`;
+  }
   const targetCount = extractQuantityTarget(input);
   const explicitBacklogKeyword = /\b(backlog|flex queue|to-?do|task list|unscheduled|whenever i'?m free|when free)\b/i.test(lower);
   const hasSpecificTime = Boolean(parsedTime || relativeOffsetMs !== null);
   const isQuantityGoalWithoutTime = Boolean(targetCount && !hasSpecificTime && !recurrenceRule && !matchedHoliday);
   const isBacklog = explicitBacklogKeyword || isQuantityGoalWithoutTime;
 
-  const isFixedAnchor = !isBacklog && /\b(dentist|doctor|flight|train|exam|interview|appointment|meeting|class)\b/i.test(title);
-  const singleCategory: TaskCategory = isBacklog ? 'focus' : detectedPersonalKind ? 'deadline' : category;
-  const travel = isBacklog ? {} : inferTravelBufferAndLocation(input);
+  const isHardAnchor =
+    !isBacklog &&
+    (globalMathHard ||
+      /\b(dentist|doctor|flight|train|exam|interview|appointment|meeting|class|alarm|wake)\b/i.test(
+        `${title} ${input}`
+      ));
+  const isFixedAnchor = !isBacklog && (isHardAnchor || hasSpecificTime);
+  const singleCategory: TaskCategory = isBacklog ? 'focus' : detectedPersonalKind || singleIsAlarm ? 'deadline' : category;
+  const travel = isBacklog || singleIsAlarm ? {} : inferTravelBufferAndLocation(input);
   const draft: ParsedTaskDraft = {
     title,
     startIso: finalStart.toISOString(),
@@ -907,24 +1039,26 @@ export function parseLocally(
     deadlineIso,
     recurrenceRule,
     recurrenceLabel,
-    reminderMinutes: detectedPersonalKind ? Math.max(reminderMinutes, 1440) : reminderMinutes,
+    reminderMinutes: detectedPersonalKind ? Math.max(reminderMinutes, 1440) : singleIsAlarm ? 0 : reminderMinutes,
     alarmEnabled: !isBacklog,
     isFixed: isFixedAnchor,
-    hardAlarm: Boolean(settings.enableHardAlarms && isFixedAnchor),
+    hardAlarm: Boolean(settings.enableHardAlarms && isHardAnchor),
     isBacklog,
     targetCount: targetCount ?? undefined,
     completedCount: targetCount ? 0 : undefined,
-    emoji: inferTaskEmoji(title, singleCategory),
+    emoji: singleIsAlarm ? '⏰' : inferTaskEmoji(title, singleCategory),
     ...travel,
     reasoning: isBacklog
       ? `Added to Flex Queue (${format(finalStart, 'MMM d')}) so it won't clutter your calendar—Cadence will nudge you when you're free.`
       : detectedPersonalKind
         ? `Scheduled "${title}" — confirm below if you want to save it permanently in Personal.`
-        : reasoning,
+        : singleIsAlarm && globalMathHard
+          ? `Hard Math Alarm set for ${format(finalStart, 'EEE, MMM d · h:mm a')}.`
+          : reasoning,
     category: singleCategory,
   };
 
-  const suggestedPrepTasks = settings.enableSmartPrepSuggestions && !isBacklog ? buildLocalPrepSuggestions(draft, now) : [];
+  const suggestedPrepTasks = settings.enableSmartPrepSuggestions && !isBacklog && !singleIsAlarm ? buildLocalPrepSuggestions(draft, now) : [];
 
   return {
     intent: 'create',
@@ -1099,6 +1233,67 @@ export function normalizeAndGuardAiCommand(
     safeNewEndIso = Number.isNaN(ne) || ne <= ns ? new Date(ns + 45 * 60_000).toISOString() : new Date(ne).toISOString();
   }
 
+  let finalTasks = normalizedTasks;
+  const explicitMathHard = wantsMathHardAlarm(originalInput);
+  const localRef = parseLocally(originalInput, tasks, settings, now);
+
+  if (intent === 'create' && finalTasks && finalTasks.length > 0) {
+    const noForeignTz = !extractTimezoneOffsetMinutes(originalInput);
+    const localTimed = (localRef.tasks || []).filter((t) => !t.isBacklog);
+
+    if (noForeignTz && localRef.intent === 'create' && (localTimed.length >= 2 || (localTimed.length === 1 && isPureAlarmPhrase(originalInput)))) {
+      if (finalTasks.length < localTimed.length) {
+        finalTasks = localTimed;
+      } else {
+        const usedRefIndices = new Set<number>();
+        finalTasks = finalTasks.map((aiTask, idx) => {
+          const aiDate = new Date(aiTask.startIso);
+          // Match by exact/closest clock hour-of-day first so chronological sort never swaps titles across day rollovers
+          let refIdx = localTimed.findIndex((r, rIdx) => {
+            if (usedRefIndices.has(rIdx)) return false;
+            const rd = new Date(r.startIso);
+            return rd.getHours() === aiDate.getHours() && rd.getMinutes() === aiDate.getMinutes();
+          });
+          if (refIdx === -1) {
+            refIdx = localTimed.findIndex((r, rIdx) => {
+              if (usedRefIndices.has(rIdx)) return false;
+              const rd = new Date(r.startIso);
+              return (rd.getHours() % 12) === (aiDate.getHours() % 12) && rd.getMinutes() === aiDate.getMinutes();
+            });
+          }
+          if (refIdx === -1 && idx < localTimed.length && !usedRefIndices.has(idx)) {
+            refIdx = idx;
+          }
+          if (refIdx === -1) return aiTask;
+          usedRefIndices.add(refIdx);
+          const ref = localTimed[refIdx];
+          const refTime = new Date(ref.startIso);
+          const timeMismatchMins = Math.abs(aiDate.getTime() - refTime.getTime()) / 60_000;
+          const clockMismatch = aiDate.getHours() !== refTime.getHours() || aiDate.getMinutes() !== refTime.getMinutes();
+          const shouldPinExactTime =
+            !aiTask.isBacklog &&
+            (isPureAlarmPhrase(originalInput) || ref.isFixed) &&
+            (clockMismatch || timeMismatchMins > 15 || aiDate.getTime() <= now.getTime());
+          return {
+            ...aiTask,
+            startIso: shouldPinExactTime ? ref.startIso : aiTask.startIso,
+            endIso: shouldPinExactTime ? ref.endIso : aiTask.endIso,
+            isFixed: aiTask.isFixed || ref.isFixed,
+            hardAlarm: Boolean(settings.enableHardAlarms && (aiTask.hardAlarm || ref.hardAlarm || explicitMathHard)),
+            reminderMinutes: ref.reminderMinutes === 0 && isPureAlarmPhrase(originalInput) ? 0 : aiTask.reminderMinutes,
+          };
+        });
+      }
+    } else if (explicitMathHard || isPureAlarmPhrase(originalInput)) {
+      finalTasks = finalTasks.map((t) => ({
+        ...t,
+        alarmEnabled: !t.isBacklog,
+        isFixed: true,
+        hardAlarm: Boolean(settings.enableHardAlarms),
+      }));
+    }
+  }
+
   const normalizedPrep =
     settings.enableSmartPrepSuggestions && Array.isArray(parsed.suggestedPrepTasks)
       ? parsed.suggestedPrepTasks
@@ -1108,8 +1303,8 @@ export function normalizeAndGuardAiCommand(
       : [];
 
   const triage =
-    normalizedTasks && normalizedTasks.length >= 2
-      ? normalizedTasks.map((d, idx) => ({
+    finalTasks && finalTasks.length >= 2
+      ? finalTasks.map((d, idx) => ({
           id: `triage-${idx}`,
           bucket: (d.personalKind ? 'personal' : d.isBacklog ? 'flex' : 'calendar') as
             | 'calendar'
@@ -1123,7 +1318,7 @@ export function normalizeAndGuardAiCommand(
 
   return {
     intent,
-    tasks: normalizedTasks,
+    tasks: finalTasks,
     triageItems: hasMixed ? triage : undefined,
     suggestedPrepTasks: normalizedPrep,
     personalPromptCandidate: parsed.personalPromptCandidate,
@@ -1168,9 +1363,12 @@ export async function parseCommandWithAI(
     completed: t.completed,
   }));
 
+  const localIsoNow = formatLocalIsoWithOffset(now);
+  const localOffsetOnly = localIsoNow.slice(-6);
   const systemPrompt = `You are Cadence, a sharp human-like personal scheduling assistant and timetable manager.
-Current local datetime: ${now.toISOString()} (${format(now, 'EEEE, MMMM d, yyyy HH:mm')})
-Timezone: ${tz}
+Current local datetime WITH offset: ${localIsoNow} (${format(now, 'EEEE, MMMM d, yyyy HH:mm')})
+Timezone: ${tz} (UTC offset ${localOffsetOnly})
+IMPORTANT ISO FORMAT RULE: EVERY "startIso", "endIso", and "deadlineIso" MUST use the user's exact local offset (${localOffsetOnly}), e.g. "${localIsoNow}". NEVER convert local clock times into "Z" UTC!
 Country holiday context: ${settings.country} (IN = India, Independence Day is Aug 15).
 User's Saved Personal Routine & Energy Profile (ALWAYS respect this automatically when scheduling):
 - Wake up time: ${settings.routineProfile.wakeTime}
@@ -1183,13 +1381,20 @@ Default reminder lead time: ${settings.defaultReminderMinutes} minutes.
 Feature flags:
 - enableSmartScheduler = ${settings.enableSmartScheduler}
 - enableSmartPrepSuggestions = ${settings.enableSmartPrepSuggestions}
+- enableHardAlarms = ${settings.enableHardAlarms}
 
 Existing calendar tasks:
 ${JSON.stringify(compactTasks)}
 
 Rules:
 1. Determine intent: "create", "complete", "progress" (partial count like "I solved 2 DSA questions"), "skip_today" (skip one occurrence of a recurring habit today), "delete", "reschedule", "ripple_shift", or "query".
-2. Flex Queue / Unscheduled Quantity Goals ("isBacklog": true):
+2. Explicit Alarm & Multi-Command Time Accuracy:
+   - When the user gives MULTIPLE alarms or explicit-time tasks in one go (e.g., "set alarm for 1 pm and 4 pm", "wake me at 7 am and gym at 6 pm"), create EVERY ONE of them at its EXACT spoken hour, minute, and AM/PM. NEVER move an explicit-time alarm to another slot.
+   - If a spoken time has ALREADY PASSED today (compared to ${format(now, 'HH:mm')}) and no date was mentioned, schedule it for TOMORROW at that exact spoken time.
+   - For pure alarms ("alarm", "wake me up"), set "isFixed": true, "alarmEnabled": true, and "reminderMinutes": 0 (unless advance reminder minutes were asked).
+3. Math Problem / Hard Alarm Lock:
+   - Whenever the user asks for "math", "math problem(s)", "puzzle", "hard alarm", "force wake", or "no snooze", ALWAYS set "hardAlarm": true, "isFixed": true, and "alarmEnabled": true on all requested alarms/tasks.
+4. Flex Queue / Unscheduled Quantity Goals ("isBacklog": true):
    - If the user expresses a task/goal WITHOUT a specific clock time—especially quantity goals like "do 5 DSA questions today", "tomorrow solve 6 DSA problems", "read 3 chapters", or "add to backlog"—set "isBacklog": true (so it stays in the Flex Queue instead of cluttering the calendar grid!) and set "targetCount": <number> and "completedCount": 0 when a count is given.
 3. Human common sense for holidays & deadlines:
    - If the user says they need to prepare/make/buy something for a holiday/event (e.g. "make an Independence Day card"), put the holiday date in "deadlineIso" and schedule the prep task 1 to 3 days BEFORE it.

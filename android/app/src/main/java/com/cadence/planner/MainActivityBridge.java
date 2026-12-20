@@ -8,8 +8,6 @@ import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.webkit.JavascriptInterface;
-import org.json.JSONArray;
-import org.json.JSONObject;
 
 public class MainActivityBridge {
     public interface PendingActionProvider {
@@ -31,21 +29,7 @@ public class MainActivityBridge {
 
     @JavascriptInterface
     public void scheduleNativeAlarms(String json) {
-        try {
-            JSONArray arr = new JSONArray(json);
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject item = arr.getJSONObject(i);
-                CadenceAlarmReceiver.scheduleExactAlarm(
-                    context,
-                    item.getString("id"),
-                    item.getString("title"),
-                    item.getLong("triggerAtMs"),
-                    item.optBoolean("isHard", false)
-                );
-            }
-        } catch (Exception ignored) {
-            // ignore malformed payload
-        }
+        CadenceAlarmReceiver.replaceSchedule(context, json);
     }
 
     @JavascriptInterface

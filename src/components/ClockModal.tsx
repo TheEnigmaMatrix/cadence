@@ -17,8 +17,8 @@ interface ClockModalProps {
   onResetTimer: () => void;
   onChangeAmbientSound: (kind: AmbientSoundKind) => void;
   onOpenZenMode: () => void;
-  quickAlarms: Array<{ id: string; time: string; label: string }>;
-  onAddQuickAlarm: (time: string, label: string) => void;
+  quickAlarms: Array<{ id: string; time: string; label: string; hardAlarm?: boolean }>;
+  onAddQuickAlarm: (time: string, label: string, hardAlarm?: boolean) => void;
   onRemoveQuickAlarm: (id: string) => void;
   onClose: () => void;
 }
@@ -56,6 +56,7 @@ export function ClockModal({
   // Quick Alarm state
   const [alarmTime, setAlarmTime] = useState('07:00');
   const [alarmLabel, setAlarmLabel] = useState('Quick Alarm');
+  const [alarmHard, setAlarmHard] = useState(true);
 
   useEffect(() => {
     if (!swRunning) return;
@@ -237,12 +238,32 @@ export function ClockModal({
                 type="button"
                 className="icon-btn primary"
                 onClick={() => {
-                  onAddQuickAlarm(alarmTime, alarmLabel.trim() || 'Quick Alarm');
+                  onAddQuickAlarm(alarmTime, alarmLabel.trim() || 'Quick Alarm', alarmHard);
                 }}
               >
                 Set
               </button>
             </div>
+
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 12,
+                color: 'var(--text-secondary)',
+                marginTop: 8,
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={alarmHard}
+                onChange={(e) => setAlarmHard(e.target.checked)}
+                style={{ accentColor: 'var(--accent)' }}
+              />
+              <span>Require Math Problem unlock (Hard Alarm)</span>
+            </label>
 
             {quickAlarms.length === 0 ? (
               <div style={{ fontSize: 12.5, color: 'var(--text-muted)', textAlign: 'center', padding: 18 }}>
@@ -256,6 +277,11 @@ export function ClockModal({
                       {qa.time}
                     </span>
                     <span className="brief-item-title">{qa.label}</span>
+                    {(qa.hardAlarm ?? true) && (
+                      <span className="meta-chip deadline" style={{ fontSize: 10 }}>
+                        Math Lock
+                      </span>
+                    )}
                     <button type="button" className="mini-icon-btn" onClick={() => onRemoveQuickAlarm(qa.id)}>
                       <X size={14} />
                     </button>

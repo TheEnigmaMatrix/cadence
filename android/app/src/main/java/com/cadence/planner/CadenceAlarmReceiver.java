@@ -1,89 +1,107 @@
 package com.cadence.planner;
 
 import android.app.AlarmManager;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.media.AudioAttributes;
-import android.media.RingtoneManager;
-import android.net.Uri;
-import android.os.Build;
-import android.os.PowerManager;
-import androidx.core.app.NotificationCompat;
+import android.content.SharedPreferences;
+import androidx.core.content.ContextCompat;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public class CadenceAlarmReceiver extends BroadcastReceiver {
-    public static final String CHANNEL_ID = "cadence_alarms_v1";
+    private static final String PREFS_NAME = "cadence_native_alarms_v2";
+    private static final String KEY_SCHEDULED_JSON = "scheduled_json";
 
     @Override
     public void onReceive(Context context, Intent intent) {
         String title = intent.getStringExtra("title");
-        if (title == null || title.isEmpty()) title = "Cadence Task";
+        if (title == null || title.isEmpty()) title = "Cadence Alarm";
         boolean isHard = intent.getBooleanExtra("isHard", false);
         String alarmId = intent.getStringExtra("alarmId");
         if (alarmId == null || alarmId.isEmpty()) alarmId = "cadence-alarm";
 
-        PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
-        if (pm != null) {
-            PowerManager.WakeLock wakeLock = pm.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
-                "cadence:AlarmWakeLock"
-            );
-            wakeLock.acquire(10_000L);
-        }
+        // 1. Start persistent looping Alarm Foreground Service (never silences itself!)
+        Intent serviceIntent = new Intent(context, CadenceAlarmService.class);
+        serviceIntent.setAction(CadenceAlarmService.ACTION_START);
+        serviceIntent.putExtra("alarmId", alarmId);
+        serviceIntent.putExtra("title", title);
+        serviceIntent.putExtra("isHard", isHard);
+        ContextCompat.startForegroundService(context, serviceIntent);
 
-        ensureChannel(context);
-
-        Intent launchIntent = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
-        if (launchIntent != null) {
-            launchIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            launchIntent.putExtra("cadence_action", "alarm-fired");
-            launchIntent.putExtra("alarmId", alarmId);
-        }
-
-        PendingIntent fullScreenPending = PendingIntent.getActivity(
-            context,
-            alarmId.hashCode(),
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        // 2. Also surface lock-screen Alarm Activity immediately
+        Intent activityIntent = new Intent(context, CadenceAlarmActivity.class);
+        activityIntent.setFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP
         );
-
-        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle(isHard ? "HARD ALARM · " + title : "Cadence · " + title)
-            .setContentText("Tap to open Cadence")
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setFullScreenIntent(fullScreenPending, true)
-            .setAutoCancel(true);
-
-        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm != null) {
-            nm.notify(alarmId.hashCode(), builder.build());
+        activityIntent.putExtra("alarmId", alarmId);
+        activityIntent.putExtra("title", title);
+        activityIntent.putExtra("isHard", isHard);
+        try {
+            context.startActivity(activityIntent);
+        } catch (Exception ignored) {
+            // Foreground Service FullScreenIntent also handles strict OEM background policies
         }
     }
 
-    public static void ensureChannel(Context context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm == null || nm.getNotificationChannel(CHANNEL_ID) != null) return;
-            Uri soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
-            AudioAttributes attrs = new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ALARM)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build();
-            NotificationChannel channel = new NotificationChannel(
-                CHANNEL_ID,
-                "Cadence Alarms",
-                NotificationManager.IMPORTANCE_HIGH
-            );
-            channel.setDescription("Doze-proof pre-deadline and Hard Alarm alerts");
-            channel.setSound(soundUri, attrs);
-            channel.enableVibration(true);
-            nm.createNotificationChannel(channel);
+    public static void cancelAllScheduled(Context context) {
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String prevJson = prefs.getString(KEY_SCHEDULED_JSON, null);
+        if (prevJson == null) return;
+
+        try {
+            JSONArray arr = new JSONArray(prevJson);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject item = arr.getJSONObject(i);
+                String alarmId = item.optString("id", "");
+                if (alarmId.isEmpty()) continue;
+                Intent intent = new Intent(context, CadenceAlarmReceiver.class);
+                PendingIntent pending = PendingIntent.getBroadcast(
+                    context,
+                    alarmId.hashCode(),
+                    intent,
+                    PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE
+                );
+                if (pending != null) {
+                    am.cancel(pending);
+                    pending.cancel();
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    public static void replaceSchedule(Context context, String rawArrayJson) {
+        cancelAllScheduled(context);
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putString(KEY_SCHEDULED_JSON, rawArrayJson).apply();
+        scheduleFromStoredJson(context, rawArrayJson);
+    }
+
+    public static void restoreAfterBoot(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String raw = prefs.getString(KEY_SCHEDULED_JSON, null);
+        if (raw != null && !raw.isEmpty()) {
+            scheduleFromStoredJson(context, raw);
         }
+    }
+
+    private static void scheduleFromStoredJson(Context context, String raw) {
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject item = arr.getJSONObject(i);
+                scheduleExactAlarm(
+                    context,
+                    item.getString("id"),
+                    item.getString("title"),
+                    item.getLong("triggerAtMs"),
+                    item.optBoolean("isHard", false)
+                );
+            }
+        } catch (Exception ignored) {}
     }
 
     public static void scheduleExactAlarm(
@@ -109,11 +127,11 @@ public class CadenceAlarmReceiver extends BroadcastReceiver {
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        Intent launch = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+        Intent show = new Intent(context, CadenceAlarmActivity.class);
         PendingIntent showIntent = PendingIntent.getActivity(
             context,
             0,
-            launch,
+            show,
             PendingIntent.FLAG_IMMUTABLE
         );
 
@@ -121,7 +139,7 @@ public class CadenceAlarmReceiver extends BroadcastReceiver {
             AlarmManager.AlarmClockInfo info = new AlarmManager.AlarmClockInfo(triggerAtMs, showIntent);
             am.setAlarmClock(info, pending);
         } catch (SecurityException ignored) {
-            // Exact alarm permission not granted yet on Android 12+; fall back gracefully
+            // Exact alarm permission not granted yet on Android 12+
         }
     }
 }

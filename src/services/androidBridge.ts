@@ -1,5 +1,5 @@
 import { format } from 'date-fns';
-import { AppSettings, TaskItem } from '../types';
+import { AppSettings, QuickAlarmItem, TaskItem } from '../types';
 import { occursOnDate, projectTaskToDate } from '../utils/recurrence';
 import { getUpcomingAlarmSummary } from './alarms';
 
@@ -81,13 +81,24 @@ export function syncAndroidWidgetState(tasks: TaskItem[], settings: AppSettings,
   }
 }
 
-export function syncAndroidNativeAlarms(
+export interface NativeAndroidAlarmPayload {
+  id: string;
+  taskId: string;
+  title: string;
+  triggerAtMs: number;
+  scheduledForIso: string;
+  minutesBefore: number;
+  isHard: boolean;
+}
+
+export function buildNativeAlarmSchedulePayload(
   tasks: TaskItem[],
   enableHardAlarms: boolean,
-  nowMs = Date.now()
-): void {
-  const upcoming = getUpcomingAlarmSummary(tasks, nowMs, enableHardAlarms, 12);
-  const payload = upcoming.map((a) => ({
+  nowMs = Date.now(),
+  quickAlarms: QuickAlarmItem[] = []
+): NativeAndroidAlarmPayload[] {
+  const upcoming = getUpcomingAlarmSummary(tasks, nowMs, enableHardAlarms, 32);
+  const items: NativeAndroidAlarmPayload[] = upcoming.map((a) => ({
     id: a.id,
     taskId: a.taskId,
     title: a.title,
@@ -96,6 +107,44 @@ export function syncAndroidNativeAlarms(
     minutesBefore: a.minutesBefore ?? 0,
     isHard: a.isHard,
   }));
+
+  // Also include standalone Clock quick alarms across today and tomorrow
+  const baseDate = new Date(nowMs);
+  for (const qa of quickAlarms) {
+    const match = qa.time.match(/^(\d{2}):(\d{2})$/);
+    if (!match) continue;
+    const hr = parseInt(match[1], 10);
+    const min = parseInt(match[2], 10);
+    if (hr < 0 || hr > 23 || min < 0 || min > 59) continue;
+
+    for (let offset = 0; offset <= 1; offset++) {
+      const target = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate() + offset, hr, min, 0, 0);
+      const triggerAtMs = target.getTime();
+      if (triggerAtMs <= nowMs) continue;
+      const dateKey = format(target, 'yyyy-MM-dd');
+      items.push({
+        id: `qa::${qa.id}::${dateKey}::${qa.time}`,
+        taskId: qa.id,
+        title: qa.label || `Alarm (${qa.time})`,
+        triggerAtMs,
+        scheduledForIso: target.toISOString(),
+        minutesBefore: 0,
+        isHard: Boolean(enableHardAlarms && (qa.hardAlarm ?? true)),
+      });
+    }
+  }
+
+  items.sort((a, b) => a.triggerAtMs - b.triggerAtMs);
+  return items.slice(0, 32);
+}
+
+export function syncAndroidNativeAlarms(
+  tasks: TaskItem[],
+  enableHardAlarms: boolean,
+  nowMs = Date.now(),
+  quickAlarms: QuickAlarmItem[] = []
+): void {
+  const payload = buildNativeAlarmSchedulePayload(tasks, enableHardAlarms, nowMs, quickAlarms);
   const serialized = JSON.stringify(payload);
   try {
     if (typeof localStorage !== 'undefined') {

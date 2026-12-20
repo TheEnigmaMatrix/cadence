@@ -378,10 +378,10 @@ export function App() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       syncAndroidWidgetState(tasks, settings, now);
-      syncAndroidNativeAlarms(tasks, settings.enableHardAlarms);
+      syncAndroidNativeAlarms(tasks, settings.enableHardAlarms, now.getTime(), quickAlarms);
     }, 220);
     return () => window.clearTimeout(timer);
-  }, [tasks, settings, now]);
+  }, [tasks, quickAlarms, settings, now]);
 
   useEffect(() => {
     const launchAction = consumeAndroidLaunchAction();
@@ -561,15 +561,16 @@ export function App() {
         const qaKey = `qa::${qa.id}::${todayKey}::${qa.time}`;
         if (qa.time === hhmm && !firedAlarmsRef.current.has(qaKey)) {
           firedAlarmsRef.current.add(qaKey);
+          const isHard = Boolean(settings.enableHardAlarms && (qa.hardAlarm ?? true));
           setActiveAlarm({
             id: qaKey,
             taskId: qa.id,
             title: qa.label,
             kind: 'clock_alarm',
             scheduledForIso: current.toISOString(),
-            isHard: true,
+            isHard,
           });
-          startAlarmRinging(settings.alarmTone, true);
+          startAlarmRinging(settings.alarmTone, isHard);
           showSystemNotification('Cadence Clock Alarm', qa.label);
           break;
         }
@@ -1830,9 +1831,9 @@ export function App() {
             onChangeAmbientSound={(kind) => setPomoAmbient(kind)}
             onOpenZenMode={() => setZenOpen(true)}
             quickAlarms={quickAlarms}
-            onAddQuickAlarm={(time, label) => {
-              setQuickAlarms((prev) => [...prev, { id: `qa-${Date.now()}`, time, label }]);
-              setFeedbackText(`Clock alarm set for ${time} (${label}).`);
+            onAddQuickAlarm={(time, label, hardAlarm = true) => {
+              setQuickAlarms((prev) => [...prev, { id: `qa-${Date.now()}`, time, label, hardAlarm }]);
+              setFeedbackText(`${hardAlarm ? 'Hard Math ' : ''}Clock alarm set for ${time} (${label}).`);
             }}
             onRemoveQuickAlarm={(id) => setQuickAlarms((prev) => prev.filter((q) => q.id !== id))}
             onClose={() => setClockOpen(false)}
