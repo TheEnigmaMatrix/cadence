@@ -13,6 +13,9 @@ import { ThemeAtmosphere } from './components/ThemeAtmosphere';
 import { TopBar } from './components/TopBar';
 import { VoiceDock } from './components/VoiceDock';
 
+const AndroidPermissionsModal = lazy(() =>
+  import('./components/AndroidPermissionsModal').then((m) => ({ default: m.AndroidPermissionsModal }))
+);
 const ClockModal = lazy(() => import('./components/ClockModal').then((m) => ({ default: m.ClockModal })));
 const CommandPaletteModal = lazy(() => import('./components/CommandPaletteModal').then((m) => ({ default: m.CommandPaletteModal })));
 const DayTemplateModal = lazy(() => import('./components/DayTemplateModal').then((m) => ({ default: m.DayTemplateModal })));
@@ -30,6 +33,8 @@ import { getAiMode, hasAiCapability } from './services/aiEndpoint';
 import { parseCommandWithAI } from './services/aiParser';
 import {
   consumeAndroidLaunchAction,
+  getAndroidAlarmPermissions,
+  isNativeAndroidRuntime,
   syncAndroidNativeAlarms,
   syncAndroidWidgetState,
 } from './services/androidBridge';
@@ -82,6 +87,7 @@ const LAST_BRIEF_KEY = 'cadence.lastBriefDate.v1';
 const QUICK_ALARMS_KEY = 'cadence.quickAlarms.v1';
 const CUSTOM_TEMPLATES_KEY = 'cadence.customTemplates.v1';
 const TOUR_DONE_KEY = 'cadence.tourDone.v1';
+const ANDROID_PERMS_DONE_KEY = 'cadence.androidPermsPrompted.v1';
 
 interface PendingSeriesReschedule {
   taskId: string;
@@ -210,6 +216,17 @@ function loadCustomTemplates(): DayTemplate[] {
   return [];
 }
 
+function shouldShowAndroidPermsOnFirstOpen(): boolean {
+  try {
+    if (!isNativeAndroidRuntime()) return false;
+    if (localStorage.getItem(ANDROID_PERMS_DONE_KEY) === '1') return false;
+    const p = getAndroidAlarmPermissions();
+    return !(p.notifications && p.exactAlarms && p.batteryUnrestricted && p.fullScreenLock);
+  } catch {
+    return false;
+  }
+}
+
 function shouldShowTourOnFirstOpen(): boolean {
   try {
     return localStorage.getItem(TOUR_DONE_KEY) !== '1';
@@ -268,6 +285,7 @@ export function App() {
   const [customTemplates, setCustomTemplates] = useState<DayTemplate[]>(loadCustomTemplates);
   const [dismissedNudgeId, setDismissedNudgeId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [androidPermsOpen, setAndroidPermsOpen] = useState<boolean>(shouldShowAndroidPermsOnFirstOpen);
   const [tourOpen, setTourOpen] = useState<boolean>(shouldShowTourOnFirstOpen);
   const [activeAlarm, setActiveAlarm] = useState<ActiveAlarm | null>(null);
 
@@ -987,165 +1005,177 @@ export function App() {
     setIsProcessing(true);
     setInputValue('');
     try {
-      const parsed = await parseCommandWithAI(text, tasks, settings);
+      const parsed = await parseCommandWithAI(text, tasks, settings, quickAlarms);
+      const { actions: extraActions, ...primaryAction } = parsed;
+      const allActions = [primaryAction, ...(extraActions || [])];
+      const hasCompoundActions = allActions.length > 1;
 
-      if (parsed.intent === 'create' && parsed.triageItems && parsed.triageItems.length >= 2) {
-        setPendingTriageItems(parsed.triageItems);
-        if (settings.enableSmartPrepSuggestions && parsed.suggestedPrepTasks && parsed.suggestedPrepTasks.length > 0) {
-          setPendingPrepSuggestions(parsed.suggestedPrepTasks);
+      // Single-intent mixed-bucket Voice Triage flow
+      if (
+        !hasCompoundActions &&
+        primaryAction.intent === 'create' &&
+        primaryAction.triageItems &&
+        primaryAction.triageItems.length >= 2
+      ) {
+        setPendingTriageItems(primaryAction.triageItems);
+        if (
+          settings.enableSmartPrepSuggestions &&
+          primaryAction.suggestedPrepTasks &&
+          primaryAction.suggestedPrepTasks.length > 0
+        ) {
+          setPendingPrepSuggestions(primaryAction.suggestedPrepTasks);
         }
         setFeedbackText(parsed.spokenReply);
         speakText(parsed.spokenReply, settings.voiceConfirmation);
         return;
       }
 
-      if (parsed.intent === 'create' && parsed.tasks && parsed.tasks.length > 0) {
-        const createdList: TaskItem[] = parsed.tasks.map((draft, i) => ({
-          id: `local-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
-          ...draft,
-          completed: false,
-          source: 'local',
-        }));
+      let workingTasks = [...tasks];
+      let mutated = false;
+      let nextSelectedDate: Date | null = null;
+      let nextActiveTab: TaskFilterTab | null = null;
+      let collidedTitle: string | undefined;
+      let createdSound = false;
+      let removedSound = false;
+      let prepAcc: ParsedTaskDraft[] = [];
+      let personalCandidate: { taskId: string; title: string; kind: PersonalKind; startIso: string } | null = null;
 
-        // Detect time collisions with existing uncompleted scheduled tasks before committing
-        const collidedTitle = createdList
-          .filter((c) => !c.isBacklog && !c.allDay)
-          .map((c) => {
-            const cs = new Date(c.startIso).getTime();
-            const ce = new Date(c.endIso).getTime();
-            return tasks.find((existing) => {
-              if (existing.completed || existing.isBacklog || existing.allDay) return false;
-              const es = new Date(existing.startIso).getTime();
-              const ee = new Date(existing.endIso).getTime();
-              return cs < ee && ce > es;
-            });
-          })
-          .find(Boolean)?.title;
+      for (const act of allActions) {
+        if (act.intent === 'create' && act.tasks && act.tasks.length > 0) {
+          const createdList: TaskItem[] = act.tasks.map((draft, i) => ({
+            id: `local-${Date.now()}-${mutated ? 1 : 0}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+            ...draft,
+            completed: false,
+            source: 'local',
+          }));
 
-        commitTasks((prev) => [...prev, ...createdList]);
-        playUiSound('add', settings.soundFeedback);
+          collidedTitle =
+            collidedTitle ||
+            createdList
+              .filter((c) => !c.isBacklog && !c.allDay)
+              .map((c) => {
+                const cs = new Date(c.startIso).getTime();
+                const ce = new Date(c.endIso).getTime();
+                return workingTasks.find((existing) => {
+                  if (existing.completed || existing.isBacklog || existing.allDay) return false;
+                  const es = new Date(existing.startIso).getTime();
+                  const ee = new Date(existing.endIso).getTime();
+                  return cs < ee && ce > es;
+                });
+              })
+              .find(Boolean)?.title;
 
-        const firstStart = new Date(createdList[0].startIso);
-        setSelectedDate(firstStart);
-        setActiveTab(createdList.every((c) => c.isBacklog) ? 'backlog' : 'day');
+          workingTasks = [...workingTasks, ...createdList];
+          mutated = true;
+          createdSound = true;
+          nextSelectedDate = nextSelectedDate || new Date(createdList[0].startIso);
+          nextActiveTab = nextActiveTab || (createdList.every((c) => c.isBacklog) ? 'backlog' : 'day');
 
-        if (parsed.personalPromptCandidate) {
-          const target = createdList[parsed.personalPromptCandidate.taskIndex] || createdList[0];
-          setPendingPersonalPrompt({
-            taskId: target.id,
-            title: target.title,
-            kind: parsed.personalPromptCandidate.kind,
-            startIso: target.startIso,
-          });
-        } else {
-          setPendingPersonalPrompt(null);
-        }
-
-        if (settings.enableSmartPrepSuggestions && parsed.suggestedPrepTasks && parsed.suggestedPrepTasks.length > 0) {
-          setPendingPrepSuggestions(parsed.suggestedPrepTasks);
-        } else {
-          setPendingPrepSuggestions([]);
-        }
-
-        const reply = collidedTitle
-          ? `${parsed.spokenReply} (Note: overlaps with "${collidedTitle}" — drag to adjust or click Undo.)`
-          : parsed.spokenReply;
-        setFeedbackText(reply);
-        speakText(reply, settings.voiceConfirmation);
-        return;
-      } else if (parsed.intent === 'ripple_shift') {
-        const mins = parsed.shiftMinutes ?? 30;
-        const { nextTasks, movedCount } = applyRunningLateRipple(tasks, mins, now);
-        if (movedCount > 0) {
-          commitTasks(() => nextTasks);
-        }
-        const reply =
-          movedCount > 0
-            ? `Shifted ${movedCount} flexible task${movedCount === 1 ? '' : 's'} by ${mins} minutes around fixed anchors.`
-            : 'No flexible upcoming tasks today to shift.';
-        setFeedbackText(reply);
-        speakText(reply, settings.voiceConfirmation);
-        return;
-      } else if (parsed.intent === 'query' && parsed.targetTaskId) {
-        const found = tasks.find((t) => t.id === parsed.targetTaskId);
-        if (found) {
-          setSelectedDate(new Date(found.startIso));
-          setActiveTab('day');
-        }
-      } else if (parsed.intent === 'skip_today' && parsed.targetTaskId) {
-        const target = tasks.find((t) => t.id === parsed.targetTaskId);
-        if (target) {
-          const todayKey = toDateKey(now);
-          commitTasks((prev) =>
-            prev.map((t) =>
-              t.id === target.id
-                ? {
-                    ...t,
-                    dateOverrides: {
-                      ...(t.dateOverrides || {}),
-                      [todayKey]: { ...(t.dateOverrides?.[todayKey] || {}), skipped: true },
-                    },
-                  }
-                : t
-            )
-          );
-        }
-      } else if (parsed.intent === 'clear_completed') {
-        playUiSound('remove', settings.soundFeedback);
-        commitTasks((prev) => prev.filter((t) => !t.completed));
-      } else if (parsed.intent === 'progress' && parsed.targetTaskId) {
-        handleIncrementProgress(parsed.targetTaskId, parsed.progressDelta ?? 1);
-      } else if (parsed.intent === 'complete' && parsed.targetTaskId) {
-        const target = tasks.find((t) => t.id === parsed.targetTaskId);
-        if (target) handleToggleComplete(target);
-      } else if (parsed.intent === 'delete' && parsed.targetTaskId) {
-        const target = tasks.find((t) => t.id === parsed.targetTaskId);
-        if (target) {
-          handleDeleteTask(target);
-          setFeedbackText(`Removed "${target.title}" — click Undo anytime to bring it back.`);
-          speakText(`Removed ${target.title}.`, settings.voiceConfirmation);
-          return;
-        }
-      } else if (
-        parsed.intent === 'reschedule' &&
-        parsed.targetTaskId &&
-        parsed.newStartIso &&
-        parsed.newEndIso
-      ) {
-        const target = tasks.find((t) => t.id === parsed.targetTaskId);
-        if (target) {
-          if (parsed.overrideOnlyToday && target.recurrenceRule) {
-            const todayKey = toDateKey(new Date(parsed.newStartIso));
-            commitTasks((prev) =>
-              prev.map((t) =>
-                t.id === target.id
-                  ? {
-                      ...t,
-                      dateOverrides: {
-                        ...(t.dateOverrides || {}),
-                        [todayKey]: {
-                          ...(t.dateOverrides?.[todayKey] || {}),
-                          startIso: parsed.newStartIso!,
-                          endIso: parsed.newEndIso!,
-                        },
-                      },
-                    }
-                  : t
-              )
-            );
-          } else {
-            commitTasks((prev) =>
-              prev.map((t) =>
-                t.id === target.id ? { ...t, startIso: parsed.newStartIso!, endIso: parsed.newEndIso! } : t
-              )
-            );
+          if (act.personalPromptCandidate && !personalCandidate) {
+            const target = createdList[act.personalPromptCandidate.taskIndex] || createdList[0];
+            personalCandidate = {
+              taskId: target.id,
+              title: target.title,
+              kind: act.personalPromptCandidate.kind,
+              startIso: target.startIso,
+            };
           }
-          setSelectedDate(new Date(parsed.newStartIso));
+          if (settings.enableSmartPrepSuggestions && act.suggestedPrepTasks && act.suggestedPrepTasks.length > 0) {
+            prepAcc = [...prepAcc, ...act.suggestedPrepTasks].slice(0, 4);
+          }
+        } else if (act.intent === 'ripple_shift') {
+          const mins = act.shiftMinutes ?? 30;
+          const { nextTasks, movedCount } = applyRunningLateRipple(workingTasks, mins, now);
+          if (movedCount > 0) {
+            workingTasks = nextTasks;
+            mutated = true;
+          }
+        } else if (act.intent === 'query' && act.targetTaskId) {
+          const found = workingTasks.find((t) => t.id === act.targetTaskId);
+          if (found) {
+            nextSelectedDate = new Date(found.startIso);
+            nextActiveTab = 'day';
+          }
+        } else if (act.intent === 'skip_today' && act.targetTaskId) {
+          const todayKey = toDateKey(now);
+          workingTasks = workingTasks.map((t) =>
+            t.id === act.targetTaskId
+              ? {
+                  ...t,
+                  dateOverrides: {
+                    ...(t.dateOverrides || {}),
+                    [todayKey]: { ...(t.dateOverrides?.[todayKey] || {}), skipped: true },
+                  },
+                }
+              : t
+          );
+          mutated = true;
+        } else if (act.intent === 'clear_completed') {
+          workingTasks = workingTasks.filter((t) => !t.completed);
+          mutated = true;
+          removedSound = true;
+        } else if (act.intent === 'progress' && act.targetTaskId) {
+          const delta = act.progressDelta ?? 1;
+          workingTasks = workingTasks.map((t) => {
+            if (t.id !== act.targetTaskId) return t;
+            const target = t.targetCount ?? 1;
+            const nextCount = Math.max(0, Math.min(target, (t.completedCount ?? 0) + delta));
+            return {
+              ...t,
+              completedCount: nextCount,
+              completed: nextCount >= target,
+              completedAt: nextCount >= target ? new Date().toISOString() : undefined,
+            };
+          });
+          mutated = true;
+        } else if (act.intent === 'complete' && act.targetTaskId) {
+          workingTasks = workingTasks.map((t) =>
+            t.id === act.targetTaskId ? { ...t, completed: true, completedAt: new Date().toISOString() } : t
+          );
+          mutated = true;
+        } else if (act.intent === 'delete' && act.targetTaskId) {
+          workingTasks = workingTasks.filter((t) => t.id !== act.targetTaskId);
+          mutated = true;
+          removedSound = true;
+        } else if (act.intent === 'reschedule' && act.targetTaskId && act.newStartIso && act.newEndIso) {
+          workingTasks = workingTasks.map((t) => {
+            if (t.id !== act.targetTaskId) return t;
+            if (act.overrideOnlyToday && t.recurrenceRule) {
+              const todayKey = toDateKey(new Date(act.newStartIso!));
+              return {
+                ...t,
+                dateOverrides: {
+                  ...(t.dateOverrides || {}),
+                  [todayKey]: {
+                    ...(t.dateOverrides?.[todayKey] || {}),
+                    startIso: act.newStartIso!,
+                    endIso: act.newEndIso!,
+                  },
+                },
+              };
+            }
+            return { ...t, startIso: act.newStartIso!, endIso: act.newEndIso! };
+          });
+          mutated = true;
+          nextSelectedDate = nextSelectedDate || new Date(act.newStartIso);
         }
       }
 
-      setFeedbackText(parsed.spokenReply);
-      speakText(parsed.spokenReply, settings.voiceConfirmation);
+      if (mutated) {
+        commitTasks(() => workingTasks);
+      }
+      if (createdSound) playUiSound('add', settings.soundFeedback);
+      else if (removedSound) playUiSound('remove', settings.soundFeedback);
+      if (nextSelectedDate) setSelectedDate(nextSelectedDate);
+      if (nextActiveTab) setActiveTab(nextActiveTab);
+      setPendingPersonalPrompt(personalCandidate);
+      setPendingPrepSuggestions(prepAcc);
+
+      const reply = collidedTitle
+        ? `${parsed.spokenReply} (Note: overlaps with "${collidedTitle}" — drag to adjust or click Undo.)`
+        : parsed.spokenReply;
+      setFeedbackText(reply);
+      speakText(reply, settings.voiceConfirmation);
     } catch (err) {
       setFeedbackText(err instanceof Error ? err.message : 'Could not process command.');
     } finally {
@@ -1988,6 +2018,10 @@ export function App() {
             onRestoreVault={handleRestoreVault}
             onCreateSnapshotNow={handleCreateSnapshotNow}
             onWipeAllData={handleWipeAllData}
+            onOpenAndroidPerms={() => {
+              setSettingsOpen(false);
+              setAndroidPermsOpen(true);
+            }}
             onNotify={(msg) => setFeedbackText(msg)}
             onClose={() => setSettingsOpen(false)}
           />
@@ -2110,10 +2144,23 @@ export function App() {
             onClose={() => setPaletteOpen(false)}
           />
         )}
+        {androidPermsOpen && (
+          <AndroidPermissionsModal
+            open={androidPermsOpen}
+            onClose={() => {
+              try {
+                localStorage.setItem(ANDROID_PERMS_DONE_KEY, '1');
+              } catch {
+                // ignore
+              }
+              setAndroidPermsOpen(false);
+            }}
+          />
+        )}
       </Suspense>
 
       <SpotlightTour
-        open={tourOpen}
+        open={tourOpen && !androidPermsOpen}
         onFinish={() => {
           try {
             localStorage.setItem(TOUR_DONE_KEY, '1');

@@ -66,6 +66,7 @@ interface SettingsModalProps {
   onRestoreVault?: (vault: CadenceVault) => void;
   onCreateSnapshotNow?: () => void;
   onWipeAllData?: () => void;
+  onOpenAndroidPerms?: () => void;
   onNotify: (msg: string) => void;
   onClose: () => void;
 }
@@ -125,6 +126,7 @@ export function SettingsModal({
   onRestoreVault,
   onCreateSnapshotNow,
   onWipeAllData,
+  onOpenAndroidPerms,
   onNotify,
   onClose,
 }: SettingsModalProps) {
@@ -975,10 +977,10 @@ export function SettingsModal({
                     </div>
                     <button
                       type="button"
-                      className="icon-btn"
-                      onClick={() => openAndroidAlarmSettings()}
+                      className="icon-btn primary"
+                      onClick={() => (onOpenAndroidPerms ? onOpenAndroidPerms() : openAndroidAlarmSettings())}
                     >
-                      Open Android Settings
+                      1-Tap Alarm Setup
                     </button>
                   </div>
                 )}

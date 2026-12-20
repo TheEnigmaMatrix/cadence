@@ -1,6 +1,12 @@
 export type AiMode = 'proxy' | 'direct' | 'local';
 
-const DEFAULT_ALLOWED_MODELS = new Set(['gemini-3.5-flash-lite', 'gemini-3.5-transcribe']);
+const DEFAULT_ALLOWED_MODELS = new Set([
+  'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-transcribe',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+]);
 
 function getConfiguredProxyUrl(): string {
   const raw = import.meta.env?.VITE_AI_PROXY_URL;
@@ -102,4 +108,30 @@ export async function callGeminiEndpoint(options: {
   } finally {
     globalThis.clearTimeout(timer);
   }
+}
+
+export async function callGeminiWithFallback(options: {
+  models: string[];
+  payload: Record<string, unknown>;
+  userApiKey?: string;
+  timeoutMs?: number;
+}): Promise<string> {
+  let lastErr: unknown = null;
+  for (let i = 0; i < options.models.length; i++) {
+    const model = options.models[i];
+    const perTryTimeout = i === 0 && options.models.length > 1
+      ? Math.min(options.timeoutMs ?? 16_000, 9_000)
+      : options.timeoutMs ?? 16_000;
+    try {
+      return await callGeminiEndpoint({
+        model,
+        payload: options.payload,
+        userApiKey: options.userApiKey,
+        timeoutMs: perTryTimeout,
+      });
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('All AI models failed.');
 }

@@ -1,7 +1,7 @@
 import { addDays, format, isSameDay, setHours, setMinutes, setSeconds, startOfDay } from 'date-fns';
-import { AppSettings, ChecklistItem, CommandIntent, ParsedCommand, ParsedTaskDraft, PersonalKind, TaskCategory, TaskItem } from '../types';
+import { AppSettings, ChecklistItem, CommandIntent, ParsedCommand, ParsedTaskDraft, PersonalKind, QuickAlarmItem, TaskCategory, TaskItem } from '../types';
 import { clampSafeText, stripDangerousKeys } from '../utils/security';
-import { callGeminiEndpoint, hasAiCapability } from './aiEndpoint';
+import { callGeminiWithFallback, hasAiCapability } from './aiEndpoint';
 
 interface HolidayDef {
   keywords: string[];
@@ -1178,120 +1178,71 @@ function normalizeAiDraft(raw: unknown, settings: AppSettings, now: Date): Parse
   };
 }
 
-export function normalizeAndGuardAiCommand(
-  rawParsed: unknown,
+function guardSingleCreateAction(
+  normalizedTasks: ParsedTaskDraft[] | undefined,
+  parsed: Partial<ParsedCommand>,
   originalInput: string,
   tasks: TaskItem[],
   settings: AppSettings,
-  now = new Date()
-): ParsedCommand {
-  if (!rawParsed || typeof rawParsed !== 'object') {
-    return parseLocally(originalInput, tasks, settings, now);
-  }
-  const parsed = rawParsed as Partial<ParsedCommand>;
-  const intent = parsed.intent;
-  if (!intent || !VALID_INTENTS.has(intent)) {
-    return parseLocally(originalInput, tasks, settings, now);
-  }
-
-  const normalizedTasks = Array.isArray(parsed.tasks)
-    ? parsed.tasks
-        .map((d) => normalizeAiDraft(d, settings, now))
-        .filter((d): d is ParsedTaskDraft => d !== null)
-        .slice(0, 25)
-    : undefined;
-
-  if (intent === 'create' && (!normalizedTasks || normalizedTasks.length === 0)) {
-    return parseLocally(originalInput, tasks, settings, now);
-  }
-
-  let resolvedTargetId = typeof parsed.targetTaskId === 'string' ? parsed.targetTaskId : undefined;
-  const needsTarget =
-    intent === 'complete' ||
-    intent === 'progress' ||
-    intent === 'skip_today' ||
-    intent === 'delete' ||
-    intent === 'reschedule';
-
-  if (needsTarget && (!resolvedTargetId || !tasks.some((t) => t.id === resolvedTargetId))) {
-    const matched = findBestMatchingTask(originalInput, tasks);
-    if (!matched) {
-      return parseLocally(originalInput, tasks, settings, now);
-    }
-    resolvedTargetId = matched.id;
-  }
-
-  let safeNewStartIso = parsed.newStartIso;
-  let safeNewEndIso = parsed.newEndIso;
-  if (intent === 'reschedule') {
-    const ns = typeof safeNewStartIso === 'string' ? Date.parse(safeNewStartIso) : Number.NaN;
-    if (Number.isNaN(ns)) {
-      return parseLocally(originalInput, tasks, settings, now);
-    }
-    const ne = typeof safeNewEndIso === 'string' ? Date.parse(safeNewEndIso) : Number.NaN;
-    safeNewStartIso = new Date(ns).toISOString();
-    safeNewEndIso = Number.isNaN(ne) || ne <= ns ? new Date(ns + 45 * 60_000).toISOString() : new Date(ne).toISOString();
-  }
+  now: Date
+): ParsedCommand | null {
+  if (!normalizedTasks || normalizedTasks.length === 0) return null;
 
   let finalTasks = normalizedTasks;
   const explicitMathHard = wantsMathHardAlarm(originalInput);
   const localRef = parseLocally(originalInput, tasks, settings, now);
+  const noForeignTz = !extractTimezoneOffsetMinutes(originalInput);
+  const localTimed = (localRef.tasks || []).filter((t) => !t.isBacklog);
 
-  if (intent === 'create' && finalTasks && finalTasks.length > 0) {
-    const noForeignTz = !extractTimezoneOffsetMinutes(originalInput);
-    const localTimed = (localRef.tasks || []).filter((t) => !t.isBacklog);
-
-    if (noForeignTz && localRef.intent === 'create' && (localTimed.length >= 2 || (localTimed.length === 1 && isPureAlarmPhrase(originalInput)))) {
-      if (finalTasks.length < localTimed.length) {
-        finalTasks = localTimed;
-      } else {
-        const usedRefIndices = new Set<number>();
-        finalTasks = finalTasks.map((aiTask, idx) => {
-          const aiDate = new Date(aiTask.startIso);
-          // Match by exact/closest clock hour-of-day first so chronological sort never swaps titles across day rollovers
-          let refIdx = localTimed.findIndex((r, rIdx) => {
+  if (noForeignTz && localRef.intent === 'create' && (localTimed.length >= 2 || (localTimed.length === 1 && isPureAlarmPhrase(originalInput)))) {
+    if (finalTasks.length < localTimed.length && isPureAlarmPhrase(originalInput)) {
+      finalTasks = localTimed;
+    } else {
+      const usedRefIndices = new Set<number>();
+      finalTasks = finalTasks.map((aiTask, idx) => {
+        const aiDate = new Date(aiTask.startIso);
+        let refIdx = localTimed.findIndex((r, rIdx) => {
+          if (usedRefIndices.has(rIdx)) return false;
+          const rd = new Date(r.startIso);
+          return rd.getHours() === aiDate.getHours() && rd.getMinutes() === aiDate.getMinutes();
+        });
+        if (refIdx === -1) {
+          refIdx = localTimed.findIndex((r, rIdx) => {
             if (usedRefIndices.has(rIdx)) return false;
             const rd = new Date(r.startIso);
-            return rd.getHours() === aiDate.getHours() && rd.getMinutes() === aiDate.getMinutes();
+            return (rd.getHours() % 12) === (aiDate.getHours() % 12) && rd.getMinutes() === aiDate.getMinutes();
           });
-          if (refIdx === -1) {
-            refIdx = localTimed.findIndex((r, rIdx) => {
-              if (usedRefIndices.has(rIdx)) return false;
-              const rd = new Date(r.startIso);
-              return (rd.getHours() % 12) === (aiDate.getHours() % 12) && rd.getMinutes() === aiDate.getMinutes();
-            });
-          }
-          if (refIdx === -1 && idx < localTimed.length && !usedRefIndices.has(idx)) {
-            refIdx = idx;
-          }
-          if (refIdx === -1) return aiTask;
-          usedRefIndices.add(refIdx);
-          const ref = localTimed[refIdx];
-          const refTime = new Date(ref.startIso);
-          const timeMismatchMins = Math.abs(aiDate.getTime() - refTime.getTime()) / 60_000;
-          const clockMismatch = aiDate.getHours() !== refTime.getHours() || aiDate.getMinutes() !== refTime.getMinutes();
-          const shouldPinExactTime =
-            !aiTask.isBacklog &&
-            (isPureAlarmPhrase(originalInput) || ref.isFixed) &&
-            (clockMismatch || timeMismatchMins > 15 || aiDate.getTime() <= now.getTime());
-          return {
-            ...aiTask,
-            startIso: shouldPinExactTime ? ref.startIso : aiTask.startIso,
-            endIso: shouldPinExactTime ? ref.endIso : aiTask.endIso,
-            isFixed: aiTask.isFixed || ref.isFixed,
-            hardAlarm: Boolean(settings.enableHardAlarms && (aiTask.hardAlarm || ref.hardAlarm || explicitMathHard)),
-            reminderMinutes: ref.reminderMinutes === 0 && isPureAlarmPhrase(originalInput) ? 0 : aiTask.reminderMinutes,
-          };
-        });
-      }
-    } else if (explicitMathHard || isPureAlarmPhrase(originalInput)) {
-      finalTasks = finalTasks.map((t) => ({
-        ...t,
-        alarmEnabled: !t.isBacklog,
-        isFixed: true,
-        hardAlarm: Boolean(settings.enableHardAlarms),
-      }));
+        }
+        if (refIdx === -1 && idx < localTimed.length && !usedRefIndices.has(idx)) {
+          refIdx = idx;
+        }
+        if (refIdx === -1) return aiTask;
+        usedRefIndices.add(refIdx);
+        const ref = localTimed[refIdx];
+        const refTime = new Date(ref.startIso);
+        const timeMismatchMins = Math.abs(aiDate.getTime() - refTime.getTime()) / 60_000;
+        const clockMismatch = aiDate.getHours() !== refTime.getHours() || aiDate.getMinutes() !== refTime.getMinutes();
+        const shouldPinExactTime =
+          !aiTask.isBacklog &&
+          (isPureAlarmPhrase(originalInput) || ref.isFixed) &&
+          (clockMismatch || timeMismatchMins > 15 || aiDate.getTime() <= now.getTime());
+        return {
+          ...aiTask,
+          startIso: shouldPinExactTime ? ref.startIso : aiTask.startIso,
+          endIso: shouldPinExactTime ? ref.endIso : aiTask.endIso,
+          isFixed: aiTask.isFixed || ref.isFixed,
+          hardAlarm: Boolean(settings.enableHardAlarms && (aiTask.hardAlarm || ref.hardAlarm || explicitMathHard)),
+          reminderMinutes: ref.reminderMinutes === 0 && isPureAlarmPhrase(originalInput) ? 0 : aiTask.reminderMinutes,
+        };
+      });
     }
+  } else if (explicitMathHard || isPureAlarmPhrase(originalInput)) {
+    finalTasks = finalTasks.map((t) => ({
+      ...t,
+      alarmEnabled: !t.isBacklog,
+      isFixed: true,
+      hardAlarm: Boolean(settings.enableHardAlarms),
+    }));
   }
 
   const normalizedPrep =
@@ -1303,7 +1254,7 @@ export function normalizeAndGuardAiCommand(
       : [];
 
   const triage =
-    finalTasks && finalTasks.length >= 2
+    finalTasks.length >= 2
       ? finalTasks.map((d, idx) => ({
           id: `triage-${idx}`,
           bucket: (d.personalKind ? 'personal' : d.isBacklog ? 'flex' : 'calendar') as
@@ -1317,11 +1268,86 @@ export function normalizeAndGuardAiCommand(
   const hasMixed = triage ? new Set(triage.map((i) => i.bucket)).size >= 2 : false;
 
   return {
-    intent,
+    intent: 'create',
     tasks: finalTasks,
     triageItems: hasMixed ? triage : undefined,
     suggestedPrepTasks: normalizedPrep,
     personalPromptCandidate: parsed.personalPromptCandidate,
+    spokenReply:
+      typeof parsed.spokenReply === 'string' && parsed.spokenReply.trim()
+        ? clampSafeText(parsed.spokenReply.trim(), 420)
+        : 'Updated your Cadence schedule.',
+    engine: 'gemini',
+  };
+}
+
+function normalizeActionItem(
+  rawAction: unknown,
+  originalInput: string,
+  tasks: TaskItem[],
+  settings: AppSettings,
+  now: Date
+): ParsedCommand | null {
+  if (!rawAction || typeof rawAction !== 'object') return null;
+  const rawObj = rawAction as Record<string, unknown>;
+  const parsed = rawAction as Partial<ParsedCommand>;
+  const intent = parsed.intent;
+  if (!intent || !VALID_INTENTS.has(intent)) return null;
+
+  if (intent === 'create') {
+    const rawList = Array.isArray(parsed.tasks)
+      ? parsed.tasks
+      : typeof rawObj.title === 'string' && rawObj.title.trim()
+        ? [rawAction]
+        : [];
+    const normalizedTasks = rawList
+      .map((d) => normalizeAiDraft(d, settings, now))
+      .filter((d): d is ParsedTaskDraft => d !== null)
+      .slice(0, 25);
+    return guardSingleCreateAction(normalizedTasks, parsed, originalInput, tasks, settings, now);
+  }
+
+  const candidateId =
+    typeof parsed.targetTaskId === 'string'
+      ? parsed.targetTaskId
+      : typeof rawObj.taskId === 'string'
+        ? rawObj.taskId
+        : typeof rawObj.id === 'string'
+          ? rawObj.id
+          : undefined;
+  let resolvedTargetId = candidateId;
+  const needsTarget =
+    intent === 'complete' ||
+    intent === 'progress' ||
+    intent === 'skip_today' ||
+    intent === 'delete' ||
+    intent === 'reschedule';
+
+  if (needsTarget && (!resolvedTargetId || !tasks.some((t) => t.id === resolvedTargetId))) {
+    const hint = typeof parsed.targetQuery === 'string' && parsed.targetQuery.trim()
+      ? parsed.targetQuery
+      : typeof rawObj.title === 'string' && rawObj.title.trim()
+        ? rawObj.title
+        : originalInput;
+    const matched = findBestMatchingTask(hint, tasks);
+    if (!matched) return null;
+    resolvedTargetId = matched.id;
+  }
+
+  let safeNewStartIso = parsed.newStartIso ?? (typeof rawObj.startIso === 'string' ? rawObj.startIso : undefined);
+  let safeNewEndIso = parsed.newEndIso ?? (typeof rawObj.endIso === 'string' ? rawObj.endIso : undefined);
+  if (intent === 'reschedule') {
+    const ns = typeof safeNewStartIso === 'string' ? Date.parse(safeNewStartIso) : Number.NaN;
+    if (Number.isNaN(ns)) return null;
+    const ne = typeof safeNewEndIso === 'string' ? Date.parse(safeNewEndIso) : Number.NaN;
+    safeNewStartIso = new Date(ns).toISOString();
+    safeNewEndIso = Number.isNaN(ne) || ne <= ns ? new Date(ns + 45 * 60_000).toISOString() : new Date(ne).toISOString();
+  }
+
+  const rawShift = parsed.shiftMinutes ?? rawObj.offsetMinutes ?? rawObj.minutes;
+
+  return {
+    intent,
     targetTaskId: resolvedTargetId,
     targetQuery: typeof parsed.targetQuery === 'string' ? clampSafeText(parsed.targetQuery, 120) : undefined,
     progressDelta:
@@ -1332,21 +1358,126 @@ export function normalizeAndGuardAiCommand(
     newStartIso: safeNewStartIso,
     newEndIso: safeNewEndIso,
     shiftMinutes:
-      typeof parsed.shiftMinutes === 'number' && Number.isFinite(parsed.shiftMinutes)
-        ? Math.max(5, Math.min(240, Math.round(parsed.shiftMinutes)))
+      typeof rawShift === 'number' && Number.isFinite(rawShift)
+        ? Math.max(5, Math.min(240, Math.round(rawShift)))
         : undefined,
     spokenReply:
       typeof parsed.spokenReply === 'string' && parsed.spokenReply.trim()
-        ? clampSafeText(parsed.spokenReply.trim(), 240)
+        ? clampSafeText(parsed.spokenReply.trim(), 420)
         : 'Updated your Cadence schedule.',
     engine: 'gemini',
   };
 }
 
+export function normalizeAndGuardAiCommand(
+  rawParsed: unknown,
+  originalInput: string,
+  tasks: TaskItem[],
+  settings: AppSettings,
+  now = new Date()
+): ParsedCommand {
+  if (!rawParsed || typeof rawParsed !== 'object') {
+    return parseLocally(originalInput, tasks, settings, now);
+  }
+  const top = rawParsed as Partial<ParsedCommand> & { actions?: unknown[] };
+
+  // 1. Multi-action array mode (unlocks full compound reasoning across intents!)
+  if (Array.isArray(top.actions) && top.actions.length > 0) {
+    const validActions = top.actions
+      .map((a) => normalizeActionItem(a, originalInput, tasks, settings, now))
+      .filter((a): a is ParsedCommand => a !== null)
+      .slice(0, 8);
+
+    if (validActions.length > 0) {
+      const primary = validActions[0];
+      const extra = validActions.slice(1);
+      const reply =
+        typeof top.spokenReply === 'string' && top.spokenReply.trim()
+          ? clampSafeText(top.spokenReply.trim(), 420)
+          : primary.spokenReply;
+      return {
+        ...primary,
+        actions: extra.length > 0 ? extra : undefined,
+        spokenReply: reply,
+        engine: 'gemini',
+      };
+    }
+  }
+
+  // 2. Salvage mixed legacy Gemini responses (e.g. intent="ripple_shift" PLUS non-empty tasks[], or tasks with action tags)
+  const rawTasksArr = Array.isArray(top.tasks) ? top.tasks : [];
+  const createDrafts: ParsedTaskDraft[] = [];
+  const extraSalvaged: ParsedCommand[] = [];
+
+  for (const entry of rawTasksArr) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as unknown as Record<string, unknown>;
+    const itemAction = typeof item.action === 'string' ? item.action.toLowerCase() : '';
+    if (itemAction === 'complete' || itemAction === 'delete' || itemAction === 'reschedule' || itemAction === 'skip_today') {
+      const act = normalizeActionItem(
+        {
+          intent: itemAction,
+          targetTaskId: item.targetTaskId,
+          targetQuery: item.title || item.targetQuery,
+          newStartIso: item.startIso || item.newStartIso,
+          newEndIso: item.endIso || item.newEndIso,
+          spokenReply: top.spokenReply,
+        },
+        originalInput,
+        tasks,
+        settings,
+        now
+      );
+      if (act) extraSalvaged.push(act);
+    } else {
+      const draft = normalizeAiDraft(entry, settings, now);
+      if (draft) createDrafts.push(draft);
+    }
+  }
+
+  const normalizedPrimary = normalizeActionItem(top, originalInput, tasks, settings, now);
+
+  if (normalizedPrimary && normalizedPrimary.intent !== 'create' && createDrafts.length > 0) {
+    const createCmd = guardSingleCreateAction(createDrafts.slice(0, 25), top, originalInput, tasks, settings, now);
+    if (createCmd) {
+      return {
+        ...createCmd,
+        actions: [normalizedPrimary, ...extraSalvaged],
+        spokenReply:
+          typeof top.spokenReply === 'string' && top.spokenReply.trim()
+            ? clampSafeText(top.spokenReply.trim(), 420)
+            : createCmd.spokenReply,
+        engine: 'gemini',
+      };
+    }
+  }
+
+  if (normalizedPrimary) {
+    return extraSalvaged.length > 0
+      ? { ...normalizedPrimary, actions: extraSalvaged }
+      : normalizedPrimary;
+  }
+
+  if (extraSalvaged.length > 0) {
+    const first = extraSalvaged[0];
+    return {
+      ...first,
+      actions: extraSalvaged.slice(1).length > 0 ? extraSalvaged.slice(1) : undefined,
+      spokenReply:
+        typeof top.spokenReply === 'string' && top.spokenReply.trim()
+          ? clampSafeText(top.spokenReply.trim(), 420)
+          : first.spokenReply,
+    };
+  }
+
+  return parseLocally(originalInput, tasks, settings, now);
+}
+
 export async function parseCommandWithAI(
   input: string,
   tasks: TaskItem[],
-  settings: AppSettings
+  settings: AppSettings,
+  quickAlarms: QuickAlarmItem[] = []
 ): Promise<ParsedCommand> {
   const now = new Date();
   if (!hasAiCapability(settings.geminiApiKey)) {
@@ -1354,28 +1485,33 @@ export async function parseCommandWithAI(
   }
 
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
-  const compactTasks = tasks.slice(0, 50).map((t) => ({
+  const compactTasks = tasks.slice(0, 60).map((t) => ({
     id: t.id,
     title: t.title,
     startIso: t.startIso,
     endIso: t.endIso,
     deadlineIso: t.deadlineIso,
     completed: t.completed,
+    isFixed: Boolean(t.isFixed),
+    hardAlarm: Boolean(t.hardAlarm),
+    isBacklog: Boolean(t.isBacklog),
+    personalKind: t.personalKind,
+    progress: t.targetCount ? `${t.completedCount ?? 0}/${t.targetCount}` : undefined,
   }));
 
   const localIsoNow = formatLocalIsoWithOffset(now);
   const localOffsetOnly = localIsoNow.slice(-6);
-  const systemPrompt = `You are Cadence, a sharp human-like personal scheduling assistant and timetable manager.
+  const systemPrompt = `You are Cadence, an elite human-like AI personal assistant, scheduler, and daily coach.
 Current local datetime WITH offset: ${localIsoNow} (${format(now, 'EEEE, MMMM d, yyyy HH:mm')})
 Timezone: ${tz} (UTC offset ${localOffsetOnly})
-IMPORTANT ISO FORMAT RULE: EVERY "startIso", "endIso", and "deadlineIso" MUST use the user's exact local offset (${localOffsetOnly}), e.g. "${localIsoNow}". NEVER convert local clock times into "Z" UTC!
-Country holiday context: ${settings.country} (IN = India, Independence Day is Aug 15).
-User's Saved Personal Routine & Energy Profile (ALWAYS respect this automatically when scheduling):
+CRITICAL ISO FORMAT RULE: EVERY "startIso", "endIso", and "deadlineIso" MUST use the user's exact local offset (${localOffsetOnly}), e.g. "${localIsoNow}". NEVER convert local clock times into "Z" UTC!
+Country holiday context: ${settings.country} (IN = India, Independence Day is Aug 15, Republic Day is Jan 26).
+User's Saved Personal Routine & Energy Profile (ALWAYS respect automatically):
 - Wake up time: ${settings.routineProfile.wakeTime}
 - Core work/classes hours: ${settings.routineProfile.workStartTime} to ${settings.routineProfile.workEndTime}
-- Peak cognitive/focus hours (place hard/study/deep-work tasks here when flexible): ${String(settings.routineProfile.peakStartHour).padStart(2, '0')}:00 to ${String(settings.routineProfile.peakEndHour).padStart(2, '0')}:00
+- Peak cognitive focus hours (place deep/study tasks here when flexible): ${String(settings.routineProfile.peakStartHour).padStart(2, '0')}:00 to ${String(settings.routineProfile.peakEndHour).padStart(2, '0')}:00
 - Wind-down / sleep time: ${settings.routineProfile.sleepTime}
-- User's personal routine notes: "${settings.routineProfile.personalNotes || 'None specified'}"
+- Personal routine notes: "${settings.routineProfile.personalNotes || 'None specified'}"
 
 Default reminder lead time: ${settings.defaultReminderMinutes} minutes.
 Feature flags:
@@ -1383,81 +1519,69 @@ Feature flags:
 - enableSmartPrepSuggestions = ${settings.enableSmartPrepSuggestions}
 - enableHardAlarms = ${settings.enableHardAlarms}
 
-Existing calendar tasks:
+Existing calendar & Flex Queue tasks:
 ${JSON.stringify(compactTasks)}
+Existing Clock quick alarms:
+${JSON.stringify(quickAlarms.slice(0, 20))}
 
-Rules:
-1. Determine intent: "create", "complete", "progress" (partial count like "I solved 2 DSA questions"), "skip_today" (skip one occurrence of a recurring habit today), "delete", "reschedule", "ripple_shift", or "query".
-2. Explicit Alarm & Multi-Command Time Accuracy:
-   - When the user gives MULTIPLE alarms or explicit-time tasks in one go (e.g., "set alarm for 1 pm and 4 pm", "wake me at 7 am and gym at 6 pm"), create EVERY ONE of them at its EXACT spoken hour, minute, and AM/PM. NEVER move an explicit-time alarm to another slot.
-   - If a spoken time has ALREADY PASSED today (compared to ${format(now, 'HH:mm')}) and no date was mentioned, schedule it for TOMORROW at that exact spoken time.
-   - For pure alarms ("alarm", "wake me up"), set "isFixed": true, "alarmEnabled": true, and "reminderMinutes": 0 (unless advance reminder minutes were asked).
-3. Math Problem / Hard Alarm Lock:
-   - Whenever the user asks for "math", "math problem(s)", "puzzle", "hard alarm", "force wake", or "no snooze", ALWAYS set "hardAlarm": true, "isFixed": true, and "alarmEnabled": true on all requested alarms/tasks.
-4. Flex Queue / Unscheduled Quantity Goals ("isBacklog": true):
-   - If the user expresses a task/goal WITHOUT a specific clock time—especially quantity goals like "do 5 DSA questions today", "tomorrow solve 6 DSA problems", "read 3 chapters", or "add to backlog"—set "isBacklog": true (so it stays in the Flex Queue instead of cluttering the calendar grid!) and set "targetCount": <number> and "completedCount": 0 when a count is given.
-3. Human common sense for holidays & deadlines:
-   - If the user says they need to prepare/make/buy something for a holiday/event (e.g. "make an Independence Day card"), put the holiday date in "deadlineIso" and schedule the prep task 1 to 3 days BEFORE it.
-   - If the user mentions a personal milestone (birthday, anniversary, bill, renewal, or special occasion like "tomorrow is Mama's birthday"), schedule the event normally AND include "personalPromptCandidate": { "taskIndex": 0, "kind": "birthday" | "anniversary" | "bill" | "renewal" | "occasion", "title": "..." } so the UI can ask the user "Do you want to save this in Personal?" before making it permanent/recurring.
-3. Smart Timetable Manager (ONLY when enableSmartScheduler is true):
-   - If the user lists multiple tasks for a day (e.g. "tomorrow I have to go to the dentist, pick Misa from school at 3pm, study for 2 hours"), create ALL of them inside "tasks".
-   - Lock fixed-time items at their exact requested times, avoid overlapping existing calendar tasks, leave 15-min breathing buffers, and arrange flexible tasks neatly inside the user's waking hours (${settings.routineProfile.wakeTime}–${settings.routineProfile.sleepTime}) respecting their peak focus hours (${settings.routineProfile.peakStartHour}:00–${settings.routineProfile.peakEndHour}:00) and personal routine notes.
-   - If the task naturally benefits from quick sub-steps (like packing for a trip or preparing for an exam), include 2–4 concise items in optional "checklist": [{ "id": "1", "text": "...", "done": false }].
-   - If enableSmartScheduler is false, do NOT auto-arrange multi-task timetables; only schedule explicitly specified times/tasks.
-4. Smart Prep & Buffer Suggestions (ONLY when enableSmartPrepSuggestions is true):
-   - For events that clearly benefit from preparation or commute/buffer tasks (e.g. flight/train/trip -> pack bags & ID the night before + leave for airport buffer; dentist/doctor/interview -> leave/commute buffer; exam/presentation -> review prep the evening prior), do NOT add them automatically to "tasks". Instead put 1 to 2 optional tasks in "suggestedPrepTasks" so the app can ask the user first!
-   - If enableSmartPrepSuggestions is false, ALWAYS return "suggestedPrepTasks": [].
-5. Recurrence: For repeating habits ("go to gym 8am for 3 weeks"), set RFC 5545 "recurrenceRule" (e.g. "RRULE:FREQ=DAILY;COUNT=21") and "recurrenceLabel".
-6. For "complete"/"delete"/"reschedule", match "targetTaskId" from existing calendar tasks.
-7. Return ONLY valid JSON matching:
+Capabilities & Rules:
+1. COMPOUND MULTI-ACTION EXECUTION (MAX POWER):
+   - If the user combines multiple requests in ONE command (e.g., "set alarms at 7am and 8am with math problems, mark gym done, move dentist to 5pm, and shift afternoon tasks 1 hour"), ALWAYS return an "actions" array with one item per action in order, plus a concise unified "spokenReply"!
+   - You can combine ANY mix of: "create", "complete", "progress", "skip_today", "clear_completed", "delete", "reschedule" (use ONE action per moved task if reorganizing multiple tasks!), "ripple_shift", and "query".
+2. EXPLICIT ALARM & MULTI-COMMAND TIME ACCURACY:
+   - Never move explicit clock times/alarms! Preserve the EXACT spoken hour, minute, and AM/PM for each alarm.
+   - If a spoken time has ALREADY PASSED today (before ${format(now, 'HH:mm')}) and no date was given, schedule it for TOMORROW.
+   - Pure alarms ("alarm", "wake me up") use "isFixed": true, "alarmEnabled": true, and "reminderMinutes": 0.
+3. MATH PROBLEM / HARD ALARM LOCK:
+   - Whenever the user asks for "math", "math problem(s)", "puzzle", "hard alarm", "force wake", or "no snooze", ALWAYS set "hardAlarm": true, "isFixed": true, and "alarmEnabled": true on those alarms/tasks.
+4. FLEX QUEUE & HUMAN COMMON SENSE:
+   - Unscheduled quantity goals without clock time ("do 5 DSA questions today", "read 3 chapters") -> "isBacklog": true, "targetCount": N, "completedCount": 0.
+   - Holidays ("make an Independence Day card") -> put holiday in "deadlineIso" and schedule prep 1–3 days before it.
+   - Personal dates ("tomorrow is Mama's birthday") -> include "personalPromptCandidate": { "taskIndex": 0, "kind": "birthday"|"anniversary"|"bill"|"renewal"|"occasion", "title": "..." }.
+5. SMART TIMETABLE & CONVERSATIONAL Q&A:
+   - When asked a question ("am I free between 3 and 5?", "how is my week looking?", "suggest when to study 2 hrs"), return intent "query" with a genuinely helpful, specific answer citing exact times/gaps from the calendar in "spokenReply".
+   - When creating flexible tasks with enableSmartScheduler=true, place them conflict-free around fixed tasks inside waking/peak hours and suggest optional prep/commute tasks inside "suggestedPrepTasks" (only when enableSmartPrepSuggestions=true).
+   - Add helpful 2–4 item "checklist" arrays on prep-heavy tasks (trips, exams, projects).
+
+Return ONLY valid JSON:
 {
-  "intent": "create" | "complete" | "progress" | "delete" | "reschedule" | "ripple_shift" | "query",
-  "tasks": [
+  "actions": [
     {
-      "title": "concise task title",
-      "notes": "optional short note",
-      "checklist": [{ "id": "1", "text": "optional sub-step", "done": false }],
-      "startIso": "ISO-8601 datetime",
-      "endIso": "ISO-8601 datetime",
-      "deadlineIso": "optional ISO-8601 datetime",
-      "recurrenceRule": "optional RRULE string",
-      "recurrenceLabel": "optional short label",
-      "reminderMinutes": number,
-      "alarmEnabled": true,
-      "isFixed": boolean,
-      "hardAlarm": boolean,
-      "isBacklog": boolean,
-      "targetCount": number,
-      "completedCount": number,
-      "reasoning": "1 short human explanation sentence",
-      "category": "focus" | "routine" | "personal" | "deadline"
+      "intent": "create" | "complete" | "progress" | "skip_today" | "clear_completed" | "delete" | "reschedule" | "ripple_shift" | "query",
+      "tasks": [ /* required for create */ ],
+      "suggestedPrepTasks": [ /* optional prep suggestions */ ],
+      "personalPromptCandidate": { "taskIndex": 0, "kind": "birthday", "title": "..." },
+      "targetTaskId": "exact id from Existing tasks for complete/progress/skip_today/delete/reschedule/query",
+      "targetQuery": "task title fallback if needed",
+      "progressDelta": 1,
+      "overrideOnlyToday": false,
+      "newStartIso": "ISO with ${localOffsetOnly}",
+      "newEndIso": "ISO with ${localOffsetOnly}",
+      "shiftMinutes": 30
     }
   ],
-  "suggestedPrepTasks": [ /* same shape as tasks, or empty [] */ ],
-  "personalPromptCandidate": { "taskIndex": 0, "kind": "birthday | anniversary | bill | renewal | occasion", "title": "..." }, /* optional */
-  "targetTaskId": "optional existing task id",
-  "progressDelta": number, /* optional for progress intent */
-  "newStartIso": "optional for reschedule",
-  "newEndIso": "optional for reschedule",
-  "shiftMinutes": number, /* optional for ripple_shift */
-  "spokenReply": "concise friendly 1-sentence confirmation (mention if prep suggestions are ready for review)"
+  "spokenReply": "smart, friendly, specific confirmation or answer"
 }`;
 
   try {
-    const rawJson = await callGeminiEndpoint({
-      model: 'gemini-3.5-flash-lite',
+    const rawJson = await callGeminiWithFallback({
+      models: ['gemini-3.5-flash', 'gemini-3.5-flash-lite'],
       userApiKey: settings.geminiApiKey,
-      timeoutMs: 15_000,
+      timeoutMs: 18_000,
       payload: {
+        systemInstruction: {
+          parts: [{ text: systemPrompt }],
+        },
         contents: [
           {
             role: 'user',
-            parts: [{ text: `${systemPrompt}\n\nUser command: "${input}"` }],
+            parts: [{ text: `User command: "${input}"` }],
           },
         ],
         generationConfig: {
           responseMimeType: 'application/json',
           temperature: 0.2,
+          maxOutputTokens: 3200,
         },
       },
     });
@@ -1506,8 +1630,8 @@ Return ONLY a JSON object:
   ]
 }`;
 
-  const rawJson = await callGeminiEndpoint({
-    model: 'gemini-3.5-flash-lite',
+  const rawJson = await callGeminiWithFallback({
+    models: ['gemini-3.5-flash', 'gemini-3.5-flash-lite'],
     userApiKey: settings.geminiApiKey,
     timeoutMs: 22_000,
     payload: {
@@ -1523,6 +1647,7 @@ Return ONLY a JSON object:
       generationConfig: {
         responseMimeType: 'application/json',
         temperature: 0.1,
+        maxOutputTokens: 3200,
       },
     },
   });

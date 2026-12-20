@@ -1,4 +1,4 @@
-import { callGeminiEndpoint } from './aiEndpoint';
+import { callGeminiWithFallback } from './aiEndpoint';
 
 interface SpeechRecognitionResultLike {
   isFinal: boolean;
@@ -89,7 +89,7 @@ async function transcribeWithGemini(blob: Blob, mimeType: string, apiKey: string
         role: 'user',
         parts: [
           {
-            text: 'Transcribe the exact spoken words in this audio into clean text. Preserve all tasks, times, dates, and details completely from start to finish. Output ONLY the transcript, with no quotes or commentary.',
+            text: 'Transcribe the exact spoken words in this audio into clean, accurate English/Hinglish text. Preserve EVERY task, alarm time (like 7:00 AM, 1:30 PM), date (today, tomorrow, weekday), math problem / hard alarm mention, and action from start to finish. Output ONLY the transcript text, with no quotes or commentary.',
           },
           { inlineData: { mimeType: cleanMime, data: base64 } },
         ],
@@ -97,19 +97,13 @@ async function transcribeWithGemini(blob: Blob, mimeType: string, apiKey: string
     ],
   };
 
-  for (const model of ['gemini-3.5-transcribe', 'gemini-3.5-flash-lite']) {
-    try {
-      const text = await callGeminiEndpoint({
-        model,
-        payload,
-        userApiKey: apiKey,
-        timeoutMs: 20_000,
-      });
-      if (text) return text;
-    } catch {
-      // try next model or surface clean error
-    }
-  }
+  const text = await callGeminiWithFallback({
+    models: ['gemini-3.5-transcribe', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'],
+    payload,
+    userApiKey: apiKey,
+    timeoutMs: 20_000,
+  });
+  if (text) return text;
 
   throw new Error('Could not transcribe audio with Gemini.');
 }

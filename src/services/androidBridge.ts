@@ -6,12 +6,24 @@ import { getUpcomingAlarmSummary } from './alarms';
 export const ANDROID_WIDGET_SNAPSHOT_KEY = 'cadence_android_widget_snapshot_v1';
 export const ANDROID_ALARM_SNAPSHOT_KEY = 'cadence_android_alarms_v1';
 
+export interface AndroidAlarmPermissionStatus {
+  notifications: boolean;
+  exactAlarms: boolean;
+  batteryUnrestricted: boolean;
+  fullScreenLock: boolean;
+}
+
 interface CadenceAndroidNativeBridge {
   updateWidgetPayload?: (json: string) => void;
   scheduleNativeAlarms?: (json: string) => void;
   cancelNativeAlarm?: (alarmId: string) => void;
   consumePendingAction?: () => string | null;
   openAlarmOptimizationSettings?: () => boolean;
+  getAlarmPermissionStatus?: () => string;
+  requestNotificationsPermission?: () => boolean;
+  openExactAlarmPermission?: () => boolean;
+  requestBatteryUnrestricted?: () => boolean;
+  openFullScreenDisplayPermission?: () => boolean;
 }
 
 declare global {
@@ -22,6 +34,45 @@ declare global {
 
 export function isNativeAndroidRuntime(): boolean {
   return typeof window !== 'undefined' && Boolean(window.CadenceAndroid);
+}
+
+export function getAndroidAlarmPermissions(): AndroidAlarmPermissionStatus {
+  const fallback: AndroidAlarmPermissionStatus = {
+    notifications: true,
+    exactAlarms: true,
+    batteryUnrestricted: true,
+    fullScreenLock: true,
+  };
+  if (typeof window === 'undefined' || !window.CadenceAndroid?.getAlarmPermissionStatus) {
+    return fallback;
+  }
+  try {
+    const parsed = JSON.parse(window.CadenceAndroid.getAlarmPermissionStatus()) as Partial<AndroidAlarmPermissionStatus>;
+    return {
+      notifications: Boolean(parsed.notifications),
+      exactAlarms: Boolean(parsed.exactAlarms),
+      batteryUnrestricted: Boolean(parsed.batteryUnrestricted),
+      fullScreenLock: Boolean(parsed.fullScreenLock),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function requestAndroidNotifications(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.CadenceAndroid?.requestNotificationsPermission?.());
+}
+
+export function openAndroidExactAlarms(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.CadenceAndroid?.openExactAlarmPermission?.());
+}
+
+export function requestAndroidBatteryUnrestricted(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.CadenceAndroid?.requestBatteryUnrestricted?.());
+}
+
+export function openAndroidFullScreenDisplay(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.CadenceAndroid?.openFullScreenDisplayPermission?.());
 }
 
 export function openAndroidAlarmSettings(): boolean {

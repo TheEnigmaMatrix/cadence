@@ -4,7 +4,13 @@
  * Free Tier: 100,000 requests/day.
  */
 
-const ALLOWED_MODELS = new Set(['gemini-3.5-flash-lite', 'gemini-3.5-transcribe']);
+const ALLOWED_MODELS = new Set([
+  'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-transcribe',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+]);
 const MAX_BODY_BYTES = 6 * 1024 * 1024; // 6 MB (covers voice audio + timetable photos)
 
 // Lightweight per-isolate sliding window + daily IP quota buckets
@@ -138,14 +144,22 @@ export default {
       });
     }
 
-    // Clamp token generation to prevent quota abuse
+    // Clamp token generation to prevent quota abuse while leaving plenty of headroom for thinking + multi-action JSON
     const safeGenConfig = {
       ...(typeof incomingPayload.generationConfig === 'object' ? incomingPayload.generationConfig : {}),
       maxOutputTokens: Math.min(
-        2048,
-        Number(incomingPayload.generationConfig?.maxOutputTokens || 1200)
+        4096,
+        Number(incomingPayload.generationConfig?.maxOutputTokens || 2800)
       ),
     };
+
+    const upstreamBody = {
+      contents: incomingPayload.contents,
+      generationConfig: safeGenConfig,
+    };
+    if (incomingPayload.systemInstruction && typeof incomingPayload.systemInstruction === 'object') {
+      upstreamBody.systemInstruction = incomingPayload.systemInstruction;
+    }
 
     const upstream = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -154,10 +168,7 @@ export default {
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: incomingPayload.contents,
-          generationConfig: safeGenConfig,
-        }),
+        body: JSON.stringify(upstreamBody),
       }
     );
 

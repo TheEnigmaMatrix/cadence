@@ -101,6 +101,8 @@ export interface ParsedCommand {
   intent: CommandIntent;
   tasks?: ParsedTaskDraft[];
   suggestedPrepTasks?: ParsedTaskDraft[];
+  /** Additional sequential actions when user issues a compound multi-intent command */
+  actions?: ParsedCommand[];
   /** When AI detects a birthday/anniversary/occasion, ask user before saving to Personal */
   triageItems?: VoiceTriageItem[];
   personalPromptCandidate?: {

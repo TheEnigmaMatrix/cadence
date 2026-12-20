@@ -37,7 +37,7 @@ esbuild.buildSync({
       import { getAiMode, resolveAiRequest } from './src/services/aiEndpoint';
       import { sanitizeExternalUrl, sanitizeImageDataUrl, stripDangerousKeys } from './src/utils/security';
       import { getUpcomingAlarmSummary, findDueAlarms } from './src/services/alarms';
-      import { buildNativeAlarmSchedulePayload, buildWidgetSnapshotPayload, isNativeAndroidRuntime, openAndroidAlarmSettings } from './src/services/androidBridge';
+      import { buildNativeAlarmSchedulePayload, buildWidgetSnapshotPayload, getAndroidAlarmPermissions, isNativeAndroidRuntime, openAndroidAlarmSettings } from './src/services/androidBridge';
       import { buildHardAlarmChallenge } from './src/components/AlarmOverlay';
       import { describePieWedgePath } from './src/components/FocusZenOverlay';
       import { TOUR_STEPS } from './src/components/SpotlightTour';
@@ -507,6 +507,64 @@ esbuild.buildSync({
           { id: 'qa-morning', time: '07:00', label: 'Wake Up Math', hardAlarm: true },
         ]);
         assert.ok(nativePayload.some((a) => a.taskId === 'qa-morning' && a.isHard === true));
+
+        // 20. Multi-action AI orchestration + Full Flash model routing + First-launch Android permissions check
+        const fullFlashReq = resolveAiRequest('gemini-3.5-flash', { contents: [] }, '');
+        assert.equal(fullFlashReq.mode, 'proxy');
+
+        const compoundAi = normalizeAndGuardAiCommand(
+          {
+            actions: [
+              {
+                intent: 'create',
+                tasks: [
+                  { title: 'Wake Up', startIso: '2026-12-20T07:00:00+05:30', endIso: '2026-12-20T07:15:00+05:30', hardAlarm: true },
+                ],
+              },
+              { intent: 'complete', targetTaskId: fixedDentist.id },
+              { intent: 'ripple_shift', shiftMinutes: 45 },
+            ],
+            spokenReply: 'Set wake up math alarm, marked Dentist done, and shifted tasks by 45m.',
+          },
+          'set alarm for 7 am with math problem, mark dentist done, and shift tasks by 45 mins',
+          [fixedDentist],
+          settings,
+          lateNight
+        );
+        assert.equal(compoundAi.intent, 'create');
+        assert.equal(compoundAi.actions.length, 2);
+        assert.equal(compoundAi.actions[0].intent, 'complete');
+        assert.equal(compoundAi.actions[1].intent, 'ripple_shift');
+        assert.equal(compoundAi.actions[1].shiftMinutes, 45);
+
+        // Salvage legacy mixed response (intent=ripple_shift + tasks=[...]) without dropping created alarms
+        const salvagedLegacy = normalizeAndGuardAiCommand(
+          {
+            intent: 'ripple_shift',
+            shiftMinutes: 60,
+            tasks: [
+              { title: 'Alarm 7 AM', startIso: '2026-12-20T07:00:00+05:30', endIso: '2026-12-20T07:15:00+05:30' },
+            ],
+          },
+          'set alarm for 7 am tomorrow with math and shift tasks by 1 hour',
+          [],
+          settings,
+          lateNight
+        );
+        assert.equal(salvagedLegacy.intent, 'create');
+        assert.equal(salvagedLegacy.tasks[0].hardAlarm, true);
+        assert.equal(salvagedLegacy.actions[0].intent, 'ripple_shift');
+
+        const defaultPerms = getAndroidAlarmPermissions();
+        assert.equal(defaultPerms.exactAlarms, true);
+        globalThis.window.CadenceAndroid = {
+          getAlarmPermissionStatus: () =>
+            JSON.stringify({ notifications: true, exactAlarms: false, batteryUnrestricted: false, fullScreenLock: true }),
+        };
+        const partialPerms = getAndroidAlarmPermissions();
+        assert.equal(partialPerms.exactAlarms, false);
+        assert.equal(partialPerms.batteryUnrestricted, false);
+        delete globalThis.window.CadenceAndroid;
 
         return {
           ok: true,
