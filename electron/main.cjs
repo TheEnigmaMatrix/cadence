@@ -1,10 +1,12 @@
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
-const { app, BrowserWindow, session, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, nativeImage, session, shell, Tray } = require('electron');
 
 const DIST_DIR = path.resolve(__dirname, '../dist');
 const ICON_PATH = path.resolve(__dirname, '../public/pwa-512.png');
+const TRAY_ICON_PATH = path.resolve(__dirname, '../public/pwa-192.png');
+const PRELOAD_PATH = path.resolve(__dirname, 'preload.cjs');
 const IS_SMOKE_TEST = process.argv.includes('--smoke-test');
 
 const MIME_TYPES = {
@@ -55,6 +57,63 @@ function startLoopbackServer() {
 }
 
 let activeServer = null;
+let mainWindow = null;
+let tray = null;
+let isQuitting = false;
+
+function createAppTray(win) {
+  if (IS_SMOKE_TEST || tray) return;
+  try {
+    const rawPath = fs.existsSync(TRAY_ICON_PATH) ? TRAY_ICON_PATH : ICON_PATH;
+    if (!fs.existsSync(rawPath)) return;
+    let img = nativeImage.createFromPath(rawPath);
+    if (img.isEmpty()) return;
+    img = img.resize({ width: 18, height: 18 });
+    tray = new Tray(img);
+    tray.setToolTip('Cadence — Voice Calendar & Math Alarms');
+    const contextMenu = Menu.buildFromTemplate([
+      {
+        label: 'Show Cadence',
+        click: () => {
+          if (win.isMinimized()) win.restore();
+          win.show();
+          win.focus();
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Quit Cadence (Stops Scheduled Alarms)',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ]);
+    tray.setContextMenu(contextMenu);
+    tray.on('click', () => {
+      if (win.isVisible()) {
+        win.focus();
+      } else {
+        win.show();
+        win.focus();
+      }
+    });
+  } catch {
+    // Tray unavailable in headless environments
+  }
+}
+
+app.on('before-quit', () => {
+  isQuitting = true;
+});
+
+app.on('activate', () => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
+});
 
 app.whenReady().then(async () => {
   const { server, origin } = await startLoopbackServer();
@@ -77,15 +136,46 @@ app.whenReady().then(async () => {
     minHeight: 620,
     show: !IS_SMOKE_TEST,
     title: 'Cadence — Voice Daily Planner',
-    backgroundColor: '#F6F5F0',
+    backgroundColor: '#0E0D0B',
     autoHideMenuBar: true,
     icon: fs.existsSync(ICON_PATH) ? ICON_PATH : undefined,
     webPreferences: {
+      preload: PRELOAD_PATH,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
     },
+  });
+  mainWindow = win;
+  createAppTray(win);
+
+  win.on('close', (event) => {
+    if (!IS_SMOKE_TEST && !isQuitting && tray) {
+      event.preventDefault();
+      win.hide();
+    }
+  });
+
+  ipcMain.on('cadence:wake-alarm', (_event, payload) => {
+    if (!win || win.isDestroyed() || IS_SMOKE_TEST) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.setAlwaysOnTop(true, 'screen-saver');
+    win.focus();
+    try {
+      app.focus?.({ steal: true });
+      app.dock?.bounce?.(payload?.isHard ? 'critical' : 'informational');
+      win.flashFrame?.(true);
+    } catch {
+      // ignore unsupported window manager hints
+    }
+    setTimeout(() => {
+      if (!win.isDestroyed()) {
+        win.setAlwaysOnTop(false);
+        win.flashFrame?.(false);
+      }
+    }, 1800);
   });
 
   win.webContents.on('will-navigate', (event, targetUrl) => {
@@ -135,12 +225,17 @@ app.whenReady().then(async () => {
             return null;
           };
 
-          // 1. Verify fresh launch has zero pre-populated tasks, then skip spotlight tour
+          // 1. Verify fresh launch has zero pre-populated tasks, close platform setup if shown, then skip spotlight tour
           const initialText = document.body.innerText;
           const initialEmptyState =
             initialText.includes('Nothing scheduled for') &&
             !initialText.includes('Evening walk') &&
             !initialText.includes('Finalize project proposal');
+          const setupCloseBtn = await waitFor(() => document.querySelector('[aria-label="Close setup"]'), 1200);
+          if (setupCloseBtn instanceof HTMLButtonElement) {
+            setupCloseBtn.click();
+            await wait(120);
+          }
           const skipBtn = await waitFor(() => document.querySelector('.tour-skip-btn'), 2500);
           const tourWasOpen = Boolean(skipBtn);
           if (skipBtn instanceof HTMLButtonElement) {

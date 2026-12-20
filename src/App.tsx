@@ -37,6 +37,7 @@ import {
   isNativeAndroidRuntime,
   syncAndroidNativeAlarms,
   syncAndroidWidgetState,
+  wakeDesktopForAlarm,
 } from './services/androidBridge';
 import {
   AmbientSoundKind,
@@ -49,6 +50,7 @@ import {
   startAmbientFocusSound,
   stopAlarmRinging,
   stopAmbientFocusSound,
+  unlockAlarmAudio,
 } from './services/alarms';
 import {
   isSpeechRecognitionSupported,
@@ -218,10 +220,15 @@ function loadCustomTemplates(): DayTemplate[] {
 
 function shouldShowAndroidPermsOnFirstOpen(): boolean {
   try {
-    if (!isNativeAndroidRuntime()) return false;
+    if (typeof window === 'undefined' || !window.location?.protocol) return false;
     if (localStorage.getItem(ANDROID_PERMS_DONE_KEY) === '1') return false;
-    const p = getAndroidAlarmPermissions();
-    return !(p.notifications && p.exactAlarms && p.batteryUnrestricted && p.fullScreenLock);
+    if (isNativeAndroidRuntime()) {
+      const p = getAndroidAlarmPermissions();
+      return !(p.notifications && p.exactAlarms && p.batteryUnrestricted && p.fullScreenLock);
+    }
+    const notifGranted = 'Notification' in window && Notification.permission === 'granted';
+    const audioReady = localStorage.getItem('cadence.audioUnlocked.v1') === '1';
+    return !(notifGranted && audioReady);
   } catch {
     return false;
   }
@@ -558,7 +565,7 @@ export function App() {
 
   // Clock + Calendar Alarms + Standalone Clock Alarms scheduler
   useEffect(() => {
-    const id = window.setInterval(() => {
+    const checkAlarmsNow = () => {
       const current = new Date();
       setNow(current);
       const due = findDueAlarms(tasks, firedAlarmsRef.current, current.getTime(), settings.enableHardAlarms);
@@ -566,6 +573,7 @@ export function App() {
         const first = due[0];
         setActiveAlarm(first);
         startAlarmRinging(settings.alarmTone, Boolean(first.isHard));
+        wakeDesktopForAlarm(first.title, Boolean(first.isHard));
         showSystemNotification(
           first.isHard ? `HARD ALARM (${first.minutesBefore ? `${first.minutesBefore}m` : 'Now'})` : 'Task Alarm',
           first.title
@@ -589,12 +597,27 @@ export function App() {
             isHard,
           });
           startAlarmRinging(settings.alarmTone, isHard);
+          wakeDesktopForAlarm(qa.label, isHard);
           showSystemNotification('Cadence Clock Alarm', qa.label);
           break;
         }
       }
-    }, 10_000);
-    return () => window.clearInterval(id);
+    };
+
+    checkAlarmsNow();
+    const onWake = () => {
+      if (document.visibilityState === 'visible') {
+        checkAlarmsNow();
+      }
+    };
+    window.addEventListener('focus', checkAlarmsNow);
+    document.addEventListener('visibilitychange', onWake);
+    const id = window.setInterval(checkAlarmsNow, 5_000);
+    return () => {
+      window.removeEventListener('focus', checkAlarmsNow);
+      document.removeEventListener('visibilitychange', onWake);
+      window.clearInterval(id);
+    };
   }, [tasks, quickAlarms, settings.alarmTone, settings.enableHardAlarms]);
 
   const markBriefSeenToday = () => {
@@ -1002,6 +1025,7 @@ export function App() {
     const text = rawCommand.trim();
     if (!text || isProcessing) return;
 
+    void unlockAlarmAudio();
     setIsProcessing(true);
     setInputValue('');
     try {

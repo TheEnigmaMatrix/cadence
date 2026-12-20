@@ -47,6 +47,10 @@
 	<string>Cadence uses your microphone for voice-first task and schedule capture.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Cadence transcribes speech to schedule tasks, reminders, and alarms.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
 </dict>

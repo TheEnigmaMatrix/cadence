@@ -967,23 +967,27 @@ export function SettingsModal({
                   </button>
                 </div>
 
-                {isNativeAndroidRuntime() && (
-                  <div className="setting-row-card">
-                    <div style={{ flex: 1 }}>
-                      <div className="toggle-title">Android Doze-Proof Alarms &amp; Battery</div>
-                      <div className="toggle-desc">
-                        Allow Exact Alarms and set Battery to Unrestricted so Hard Alarms fire even when your screen is asleep.
-                      </div>
+                <div className="setting-row-card">
+                  <div style={{ flex: 1 }}>
+                    <div className="toggle-title">
+                      {isNativeAndroidRuntime()
+                        ? 'Android Doze-Proof Alarms & Battery'
+                        : '1-Tap Alarm & Sound Setup'}
                     </div>
-                    <button
-                      type="button"
-                      className="icon-btn primary"
-                      onClick={() => (onOpenAndroidPerms ? onOpenAndroidPerms() : openAndroidAlarmSettings())}
-                    >
-                      1-Tap Alarm Setup
-                    </button>
+                    <div className="toggle-desc">
+                      {isNativeAndroidRuntime()
+                        ? 'Allow Exact Alarms and set Battery to Unrestricted so Hard Alarms fire even when your screen is asleep.'
+                        : 'Configure device notifications and unlock loud alarm audio on iPhone, Mac, Windows, Linux, or Chrome.'}
+                    </div>
                   </div>
-                )}
+                  <button
+                    type="button"
+                    className="icon-btn primary"
+                    onClick={() => (onOpenAndroidPerms ? onOpenAndroidPerms() : openAndroidAlarmSettings())}
+                  >
+                    1-Tap Alarm Setup
+                  </button>
+                </div>
 
                 {(() => {
                   const upcomingAlarms = getUpcomingAlarmSummary(

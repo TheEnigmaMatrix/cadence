@@ -37,7 +37,16 @@ esbuild.buildSync({
       import { getAiMode, resolveAiRequest } from './src/services/aiEndpoint';
       import { sanitizeExternalUrl, sanitizeImageDataUrl, stripDangerousKeys } from './src/utils/security';
       import { getUpcomingAlarmSummary, findDueAlarms } from './src/services/alarms';
-      import { buildNativeAlarmSchedulePayload, buildWidgetSnapshotPayload, getAndroidAlarmPermissions, isNativeAndroidRuntime, openAndroidAlarmSettings } from './src/services/androidBridge';
+      import {
+        buildNativeAlarmSchedulePayload,
+        buildWidgetSnapshotPayload,
+        detectClientPlatform,
+        getAndroidAlarmPermissions,
+        isDesktopRuntime,
+        isNativeAndroidRuntime,
+        isNativeIosRuntime,
+        openAndroidAlarmSettings,
+      } from './src/services/androidBridge';
       import { buildHardAlarmChallenge } from './src/components/AlarmOverlay';
       import { describePieWedgePath } from './src/components/FocusZenOverlay';
       import { TOUR_STEPS } from './src/components/SpotlightTour';
@@ -565,6 +574,17 @@ esbuild.buildSync({
         assert.equal(partialPerms.exactAlarms, false);
         assert.equal(partialPerms.batteryUnrestricted, false);
         delete globalThis.window.CadenceAndroid;
+
+        // 21. Cross-platform bridge detection (macOS / Windows / Linux Desktop + Native iOS)
+        globalThis.window.CadenceDesktop = { isDesktop: true, platform: 'darwin' };
+        assert.equal(isDesktopRuntime(), true);
+        assert.equal(detectClientPlatform(), 'desktop_mac');
+        delete globalThis.window.CadenceDesktop;
+
+        globalThis.window.webkit = { messageHandlers: { cadenceIos: { postMessage: () => {} } } };
+        assert.equal(isNativeIosRuntime(), true);
+        assert.equal(detectClientPlatform(), 'ios_native');
+        delete globalThis.window.webkit;
 
         return {
           ok: true,

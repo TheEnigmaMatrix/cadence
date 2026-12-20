@@ -26,14 +26,94 @@ interface CadenceAndroidNativeBridge {
   openFullScreenDisplayPermission?: () => boolean;
 }
 
+interface CadenceDesktopBridge {
+  isDesktop?: boolean;
+  platform?: string;
+  wakeAlarm?: (title: string, isHard: boolean) => void;
+}
+
+interface CadenceIosWebkitHandlers {
+  cadenceIos?: {
+    postMessage: (msg: Record<string, unknown>) => void;
+  };
+}
+
+export type ClientPlatformKind =
+  | 'android_native'
+  | 'ios_native'
+  | 'ios_pwa'
+  | 'ios_safari'
+  | 'desktop_mac'
+  | 'desktop_win'
+  | 'desktop_linux'
+  | 'web';
+
 declare global {
   interface Window {
     CadenceAndroid?: CadenceAndroidNativeBridge;
+    CadenceDesktop?: CadenceDesktopBridge;
+    webkit?: { messageHandlers?: CadenceIosWebkitHandlers };
+    __cadenceIosPermsGranted?: boolean;
+    __onCadenceIosPerms?: (granted: boolean) => void;
   }
 }
 
 export function isNativeAndroidRuntime(): boolean {
   return typeof window !== 'undefined' && Boolean(window.CadenceAndroid);
+}
+
+export function isNativeIosRuntime(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.webkit?.messageHandlers?.cadenceIos);
+}
+
+export function isDesktopRuntime(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.CadenceDesktop?.isDesktop);
+}
+
+export function detectClientPlatform(): ClientPlatformKind {
+  if (isNativeAndroidRuntime()) return 'android_native';
+  if (isNativeIosRuntime()) return 'ios_native';
+  if (isDesktopRuntime()) {
+    const p = window.CadenceDesktop?.platform;
+    if (p === 'darwin') return 'desktop_mac';
+    if (p === 'win32') return 'desktop_win';
+    return 'desktop_linux';
+  }
+  if (typeof navigator !== 'undefined') {
+    const ua = navigator.userAgent || '';
+    const isAppleMobile = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (isAppleMobile) {
+      const standalone =
+        (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
+        window.matchMedia?.('(display-mode: standalone)')?.matches === true;
+      return standalone ? 'ios_pwa' : 'ios_safari';
+    }
+  }
+  return 'web';
+}
+
+export function requestIosNativeNotifications(): void {
+  try {
+    window.webkit?.messageHandlers?.cadenceIos?.postMessage({ action: 'requestPermissions' });
+  } catch {
+    // ignore
+  }
+}
+
+export function refreshIosNativePermissions(): void {
+  try {
+    window.webkit?.messageHandlers?.cadenceIos?.postMessage({ action: 'checkPermissions' });
+  } catch {
+    // ignore
+  }
+}
+
+export function wakeDesktopForAlarm(title: string, isHard: boolean): void {
+  try {
+    window.CadenceDesktop?.wakeAlarm?.(title, isHard);
+  } catch {
+    // ignore
+  }
 }
 
 export function getAndroidAlarmPermissions(): AndroidAlarmPermissionStatus {
@@ -203,6 +283,10 @@ export function syncAndroidNativeAlarms(
     }
     if (typeof window !== 'undefined') {
       window.CadenceAndroid?.scheduleNativeAlarms?.(serialized);
+      window.webkit?.messageHandlers?.cadenceIos?.postMessage?.({
+        action: 'replaceSchedule',
+        alarms: payload,
+      });
     }
   } catch {
     // ignore

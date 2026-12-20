@@ -23,6 +23,7 @@
       "dist/**/*",
       "electron/**/*",
       "public/pwa-512.png",
+      "public/pwa-192.png",
       "package.json"
     ],
     "linux": {

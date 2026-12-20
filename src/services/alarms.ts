@@ -180,20 +180,71 @@ export function stopAlarmRinging(): void {
   }
 }
 
+export async function unlockAlarmAudio(): Promise<boolean> {
+  const ctx = getAudioContext();
+  if (!ctx) return false;
+  try {
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    gain.gain.value = 0.0001;
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.03);
+    return ctx.state === 'running' || true;
+  } catch {
+    return false;
+  }
+}
+
 export async function requestNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
-  if (!('Notification' in window)) return 'unsupported';
+  if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
   if (Notification.permission === 'granted') return 'granted';
-  return await Notification.requestPermission();
+  try {
+    return await Notification.requestPermission();
+  } catch {
+    return Notification.permission;
+  }
 }
 
 export function showSystemNotification(title: string, body: string): void {
+  if (typeof window === 'undefined') return;
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  const tag = `cadence-${title}`.slice(0, 64);
   try {
-    new Notification(title, {
+    const notif = new Notification(title, {
       body,
-      icon: '/icon.svg',
-      tag: `cadence-${title}`,
+      icon: '/pwa-192.png',
+      tag,
     });
+    notif.onclick = () => {
+      try {
+        window.focus();
+      } catch {
+        // ignore
+      }
+      notif.close();
+    };
+    return;
+  } catch {
+    // Mobile/iOS Home Screen PWAs & some Chromium builds require ServiceWorkerRegistration.showNotification
+  }
+  try {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.ready
+        .then((reg) =>
+          reg.showNotification(title, {
+            body,
+            icon: '/pwa-192.png',
+            badge: '/pwa-192.png',
+            tag,
+          })
+        )
+        .catch(() => {});
+    }
   } catch {
     // ignore
   }
