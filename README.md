@@ -25,6 +25,7 @@ Cadence addresses all four while keeping zero server-side user database: everyth
 
 ### 1. Voice-First Capture & Hybrid NLP Pipeline (`src/services/aiParser.ts`, `src/services/speech.ts`)
 - **Dual-Engine Capture:** Uses Chromium Web Speech API with continuous session chaining (eliminating premature mid-sentence cutoffs) plus MediaRecorder audio fallback transcribed via Gemini.
+- **Multi-Action Natural Language Engine:** Understands compound voice/text instructions in a single turn (e.g. *"Wake me at 6 AM with a math alarm, dentist at 3 PM tomorrow, and solve 5 DSA problems"*), automatically splitting calendar events, standalone math alarms, and Flex Queue items using `gemini-3.5-flash` with automatic `gemini-3.5-flash-lite` fallback.
 - **Deterministic Offline Fallback (`parseLocally`):** Works with zero internet or quota using regex + `date-fns` parsing for dates, bare 24h/12h times, weekdays, durations, `RRULE` recurrences (`"for 3 weeks"`, `"daily"`, `"every Monday and Wednesday"`), fixed anchors (`dentist`, `flight`, `exam`), travel commute buffers, holiday awareness (IN/US), and quantity goals (`"5 DSA questions"`).
 - **Live NLP Preview Strip (`src/utils/livePreview.ts`):** Highlights parsed time, recurrence, category, and anchor badges in real time as you type or speak.
 - **Voice Inbox Triage (`src/components/VoiceTriageModal.tsx`):** Automatically separates multi-part speech dumps (`"Dentist tomorrow at 4, solve 5 DSA problems, pick up bags"`) into fixed timeline events vs. Flex Queue items for one-tap review.
@@ -39,13 +40,14 @@ Cadence addresses all four while keeping zero server-side user database: everyth
 - **Single-Step Undo Stack, Drag-and-Drop Timeline, & Timetable Scanner (`src/components/TimetableScanModal.tsx`):** Reschedule/resize directly on the hourly grid or extract batch events from text or schedule screenshots.
 
 ### 3. Focus Clock, Hard Alarms & Native Android Integration
-- **Unified Clock & Focus Zen Mode (`src/components/ClockModal.tsx`, `src/components/FocusZenOverlay.tsx`):** Countdown timers, standalone alarms, SVG pie-wedge Pomodoro timer linked to tasks, and procedural Web Audio ambient focus soundscapes (rain/brown noise).
-- **Escalating Hard Alarms (`src/components/AlarmOverlay.tsx`, `src/services/alarms.ts`):** Fixed anchors can alert `-60m`, `-30m`, `-10m`, and `0m`, requiring a seeded mental arithmetic challenge before dismissal.
-- **Native Android Bridge (`android/app/src/main/java/com/cadence/planner/`):**
-  - `CadenceAlarmReceiver.java`: Schedules exact Doze-safe `AlarmManager` alarms (`SCHEDULE_EXACT_ALARM`) outside the WebView lifecycle.
-  - `CadenceWidgetProvider.java`: Theme-synced Android Home Screen widget showing upcoming tasks/next alarm.
-  - `CadenceQuickTileService.java`: Android Quick Settings tile launching straight into voice capture or Focus Zen mode.
-  - `MainActivityBridge.java`: JS-to-Native interface handling widget/alarm snapshots and exact-alarm battery optimization settings.
+- **Unified Clock & Focus Zen Mode (`src/components/ClockModal.tsx`, `src/components/FocusZenOverlay.tsx`):** Countdown timers, standalone alarms with optional **Hard Math Alarm** toggle, SVG pie-wedge Pomodoro timer linked to tasks, and procedural Web Audio ambient focus soundscapes (rain/brown noise).
+- **Escalating Hard Alarms (`src/components/AlarmOverlay.tsx`, `src/services/alarms.ts`):** Fixed anchors can alert `-60m`, `-30m`, `-10m`, and `0m`, keeping dismissal/snooze locked until a 2-digit mental math problem is solved.
+- **Native Android Bridge & Persistent Alarm Engine (`android/app/src/main/java/com/cadence/planner/`):**
+  - `CadenceAlarmService.java` & `CadenceAlarmActivity.java`: Foreground `mediaPlayback` looping alarm audio over lockscreen/sleep (`showWhenLocked` + `WakeLock`) with an interactive native Math-Lock keypad so alarms never silence themselves prematurely.
+  - `CadenceAlarmReceiver.java` & `CadenceBootReceiver.java`: Schedules exact Doze-safe `AlarmManager` alarms (`SCHEDULE_EXACT_ALARM`) outside WebView lifecycle and restores scheduled triggers after device reboot.
+  - `AndroidPermissionsModal.tsx`: First-launch **1-Tap Alarm Setup** onboarding inside the Android APK guiding users through notifications, exact alarms, unrestricted battery, and lock-screen display permissions.
+  - `CadenceWidgetProvider.java` & `CadenceQuickTileService.java`: Theme-synced Android Home Screen widget and Quick Settings tile launching straight into voice capture or Focus Zen mode.
+  - `MainActivityBridge.java`: JS-to-Native interface handling widget/alarm snapshots and one-tap OS permission requests.
 
 ### 4. Personal Events, Crafting & Themes (`src/styles/themes.ts`, `src/components/ThemeAtmosphere.tsx`)
 - **7 Distinct Visual Themes + Custom Wallpaper Studio:** `Warm Vintage`, `Sakura Hearts`, `Winter Snow`, `Starry Midnight`, `Botanical Sage`, `Anime Twilight`, and `Minecraft Craft` (complete with CSS atmosphere overlays, custom category color palettes, and sanitized gallery wallpaper blur/dim controls).
@@ -72,7 +74,7 @@ Cadence addresses all four while keeping zero server-side user database: everyth
 ```
 
 Key security & privacy safeguards (detailed in [docs/SECURITY.md](docs/SECURITY.md)):
-- **Zero-Key Client Bundles:** `VITE_GEMINI_API_KEY` stays unset in release builds; requests attach a rotatable client token to the Cloudflare Worker proxy (`cloudflare-worker/worker.js`), which verifies credentials, restricts models to `gemini-3.5-flash-lite` and `gemini-3.5-transcribe`, caps `maxOutputTokens <= 2048`, and enforces per-IP minute/day rate limits.
+- **Zero-Key Client Bundles:** `VITE_GEMINI_API_KEY` stays unset in release builds; requests attach a rotatable client token to the Cloudflare Worker proxy (`cloudflare-worker/worker.js`), which verifies credentials, allowlists Gemini flash/transcribe models (`gemini-3.5-flash`, `gemini-3.5-flash-lite`, `gemini-3.5-transcribe`), caps `maxOutputTokens <= 4096`, and enforces per-IP minute/day rate limits.
 - **Client Input & DOM Hardening (`src/utils/security.ts`):** Prototype pollution key stripping (`__proto__`, `constructor`, `prototype`), URL protocol allowlisting (`http:`/`https:`), image MIME/byte-size sanitization for custom wallpapers/QR sync, and strict production Content Security Policy (`vite.config.ts`, `public/_headers`).
 - **Desktop & Android Isolation:** Electron runs a local loopback-only HTTP origin (`127.0.0.1:0`) with `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`; Android sets `android:allowBackup="false"`, `allowMixedContent: false`, and R8 code/resource shrinking (`minifyEnabled true`, `shrinkResources true`).
 

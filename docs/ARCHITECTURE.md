@@ -35,7 +35,7 @@ resolveAiRequest() ──► Cloudflare Worker Proxy (if configured) or direct G
 ```
 
 1. **Continuous Speech Chaining (`src/services/speech.ts`):** Browser `SpeechRecognition` implementations often finalize on brief pauses. Cadence tracks finalized vs. interim transcripts and chains sessions until the user finishes speaking, falling back to `MediaRecorder` transcription when native speech APIs fail.
-2. **Schema & Bounds Guard (`normalizeAndGuardAiCommand`):** Even when an LLM returns structured JSON, every response passes strict type checks, clamped durations, safe string sanitization, and intent routing (`create`, `ripple_shift`, `query`, `toggle_complete`, `delete`).
+2. **Schema, Multi-Action & Bounds Guard (`normalizeAndGuardAiCommand`):** Supports single commands (`create`, `ripple_shift`, `query`, `toggle_complete`, `delete`, `reschedule`, `set_alarm`) as well as multi-action batches (`actions[]`), routing requests through `callGeminiWithFallback` (`gemini-3.5-flash` -> `gemini-3.5-flash-lite`) with clamped durations, explicit local timezone offsets, and safe string sanitization.
 3. **Voice Inbox Triage:** When a single utterance yields two or more distinct items (e.g., `"Dentist at 4 PM tomorrow and 5 DSA problems today"`), Cadence splits them into a confirmation sheet classifying fixed blocks vs. Flex Queue items.
 
 ---
@@ -59,6 +59,6 @@ resolveAiRequest() ──► Cloudflare Worker Proxy (if configured) or direct G
 ## 5. Multi-Platform Delivery
 
 - **Web & iOS Safari PWA (`public/sw.js`, `public/manifest.webmanifest`):** Offline-first Service Worker caching app bundles cleanly while never intercepting/caching API calls; installs via Safari **Add to Home Screen** on iPhone/iPad.
-- **Android APK (`android/`):** Capacitor 6 WebView container augmented with exact `AlarmManager` broadcasts (`CadenceAlarmReceiver`), a live `AppWidgetProvider` (`CadenceWidgetProvider`), and a Quick Settings tile (`CadenceQuickTileService`).
+- **Android APK (`android/`):** Capacitor 6 WebView container augmented with exact `AlarmManager` broadcasts (`CadenceAlarmReceiver`), a looping lock-screen Foreground service + math-puzzle keypad (`CadenceAlarmService`, `CadenceAlarmActivity`), reboot alarm recovery (`CadenceBootReceiver`), first-launch permission setup (`AndroidPermissionsModal`), a live `AppWidgetProvider` (`CadenceWidgetProvider`), and a Quick Settings tile (`CadenceQuickTileService`).
 - **Desktop (`electron/main.cjs`):** Electron 45 boots an internal loopback-only HTTP server (`127.0.0.1:0`) serving the production `dist/` directory with explicit security headers so Web Storage, CSP, and microphone permissions behave consistently across Linux, Windows, and macOS.
 - **iOS Xcode Project (`ios/`):** Synced Capacitor Xcode workspace with `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription` pre-declared in `Info.plist` for native `.ipa` builds on macOS.
