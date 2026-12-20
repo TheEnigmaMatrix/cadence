@@ -170,15 +170,35 @@ function extractTime(input: string): { hour: number; minute: number } | null {
 }
 
 function extractRelativeOffsetMs(input: string): number | null {
-  if (/\bin\s+(?:an?\s+)?half\s+(?:an?\s+)?hour\b/i.test(input)) {
+  if (/\b(?:in|after)\s+(?:an?\s+)?half\s+(?:an?\s+)?hour\b/i.test(input) || /\bhalf\s+(?:an?\s+)?hour\s+from\s+now\b/i.test(input)) {
     return 30 * 60_000;
   }
-  const m = input.match(/\bin\s+([a-z0-9.]+)\s+(hours?|hrs?|minutes?|mins?)\b/i);
-  if (!m) return null;
-  const qty = parseCountToken(m[1]);
-  if (!qty || qty <= 0) return null;
-  const unit = m[2].toLowerCase();
-  return Math.round((unit.startsWith('h') ? qty * 60 : qty) * 60_000);
+  const lead = input.match(/\b(?:in|after)\s+([a-z0-9.]+)\s+(hours?|hrs?|hr|minutes?|mins?|min)\b/i);
+  if (lead) {
+    const qty = parseCountToken(lead[1]);
+    if (qty && qty > 0) {
+      return Math.round((lead[2].toLowerCase().startsWith('h') ? qty * 60 : qty) * 60_000);
+    }
+  }
+  const fromNow = input.match(/\b([a-z0-9.]+)\s+(hours?|hrs?|hr|minutes?|mins?|min)\s+from\s+now\b/i);
+  if (fromNow) {
+    const qty = parseCountToken(fromNow[1]);
+    if (qty && qty > 0) {
+      return Math.round((fromNow[2].toLowerCase().startsWith('h') ? qty * 60 : qty) * 60_000);
+    }
+  }
+  const hasExplicitDay = /\b(tomorrow|day after tomorrow|next\s+\w+|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(input);
+  const isAlarmOrNap = /\b(alarm|wake\s*me|power\s*nap|nap|timer|countdown)\b/i.test(input);
+  if (isAlarmOrNap && !hasExplicitDay && extractTime(input) === null) {
+    const napMatch = input.match(/\b([a-z0-9.]+)[-\s]+(hours?|hrs?|hr|minutes?|mins?|min)\b/i);
+    if (napMatch) {
+      const qty = parseCountToken(napMatch[1]);
+      if (qty && qty > 0) {
+        return Math.round((napMatch[2].toLowerCase().startsWith('h') ? qty * 60 : qty) * 60_000);
+      }
+    }
+  }
+  return null;
 }
 
 const WEEKDAY_SPECS = [
@@ -991,7 +1011,9 @@ export function parseLocally(
     reasoning = `Converted ${String(parsedTime.hour).padStart(2, '0')}:${String(parsedTime.minute).padStart(2, '0')} ${foreignTz.code} to your local time (${format(finalStart, 'h:mm a')}).`;
   }
 
-  const finalEnd = new Date(finalStart.getTime() + (category === 'routine' ? 60 : durationMins) * 60_000);
+  const finalEnd = new Date(
+    finalStart.getTime() + (category === 'routine' ? 60 : relativeOffsetMs !== null && isPureAlarmPhrase(input) ? 15 : durationMins) * 60_000
+  );
 
   if (!deadlineIso && /\b(before|by)\b/i.test(lower)) {
     const dlDay = extractExplicitDate(lower, now) || extractWeekdayTarget(lower, now);
@@ -1193,11 +1215,15 @@ function guardSingleCreateAction(
   const localRef = parseLocally(originalInput, tasks, settings, now);
   const noForeignTz = !extractTimezoneOffsetMinutes(originalInput);
   const localTimed = (localRef.tasks || []).filter((t) => !t.isBacklog);
+  const inputHasRelativeOffset = extractRelativeOffsetMs(originalInput) !== null;
+  const inputHasClockTime = extractTime(originalInput) !== null;
+  const inputHasAnyExplicitTime = inputHasClockTime || inputHasRelativeOffset;
 
   if (noForeignTz && localRef.intent === 'create' && (localTimed.length >= 2 || (localTimed.length === 1 && isPureAlarmPhrase(originalInput)))) {
     if (finalTasks.length < localTimed.length && isPureAlarmPhrase(originalInput)) {
       finalTasks = localTimed;
     } else {
+      const clauses = splitMultiCommandClauses(originalInput);
       const usedRefIndices = new Set<number>();
       finalTasks = finalTasks.map((aiTask, idx) => {
         const aiDate = new Date(aiTask.startIso);
@@ -1220,12 +1246,18 @@ function guardSingleCreateAction(
         usedRefIndices.add(refIdx);
         const ref = localTimed[refIdx];
         const refTime = new Date(ref.startIso);
+        const clauseText = clauses[refIdx] || originalInput;
+        const clauseIsRelative = extractRelativeOffsetMs(clauseText) !== null || (inputHasRelativeOffset && !inputHasClockTime);
+        const clauseHasClockOrRel = extractTime(clauseText) !== null || clauseIsRelative || inputHasAnyExplicitTime;
         const timeMismatchMins = Math.abs(aiDate.getTime() - refTime.getTime()) / 60_000;
         const clockMismatch = aiDate.getHours() !== refTime.getHours() || aiDate.getMinutes() !== refTime.getMinutes();
         const shouldPinExactTime =
           !aiTask.isBacklog &&
+          (clauseHasClockOrRel || aiDate.getTime() <= now.getTime()) &&
           (isPureAlarmPhrase(originalInput) || ref.isFixed) &&
-          (clockMismatch || timeMismatchMins > 15 || aiDate.getTime() <= now.getTime());
+          (clauseIsRelative
+            ? timeMismatchMins > 5 || aiDate.getTime() <= now.getTime()
+            : clockMismatch || timeMismatchMins > 15 || aiDate.getTime() <= now.getTime());
         return {
           ...aiTask,
           startIso: shouldPinExactTime ? ref.startIso : aiTask.startIso,

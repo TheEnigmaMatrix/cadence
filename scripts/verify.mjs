@@ -586,6 +586,50 @@ esbuild.buildSync({
         assert.equal(detectClientPlatform(), 'ios_native');
         delete globalThis.window.webkit;
 
+        // 22. Relative power-nap & countdown alarms preserve exact offset (never snap to nextHour 17:00)
+        const now1602 = new Date('2026-12-20T16:02:00+05:30');
+        const now1603 = new Date('2026-12-20T16:03:00+05:30');
+        const localNap = parseLocally('set a 15-minute power nap alarm with math problem', [], settings, now1602);
+        assert.equal(new Date(localNap.tasks[0].startIso).getHours(), 16);
+        assert.equal(new Date(localNap.tasks[0].startIso).getMinutes(), 17);
+        assert.equal(localNap.tasks[0].hardAlarm, true);
+
+        const fromNowAlarm = parseLocally('wake me 15 minutes from now with math', [], settings, now1602);
+        assert.equal(new Date(fromNowAlarm.tasks[0].startIso).getHours(), 16);
+        assert.equal(new Date(fromNowAlarm.tasks[0].startIso).getMinutes(), 17);
+
+        // AI computed 4:17 PM while client clock is 16:03 -> must preserve 16:17 (NOT 17:00 or 16:18)
+        const aiNapExact = normalizeAndGuardAiCommand(
+          {
+            actions: [
+              {
+                intent: 'create',
+                tasks: [
+                  {
+                    title: '15-Minute Power Nap Alarm',
+                    startIso: '2026-12-20T16:17:00+05:30',
+                    endIso: '2026-12-20T16:32:00+05:30',
+                    isFixed: true,
+                    hardAlarm: true,
+                    reminderMinutes: 0,
+                  },
+                ],
+              },
+            ],
+            spokenReply: "I've set a hard math alarm for 4:17 PM, exactly 15 minutes from now.",
+          },
+          'set a 15-minute power nap alarm with math problem',
+          [],
+          settings,
+          now1603
+        );
+        assert.equal(new Date(aiNapExact.tasks[0].startIso).getHours(), 16);
+        assert.equal(new Date(aiNapExact.tasks[0].startIso).getMinutes(), 17);
+
+        // Non-alarm future event "tomorrow go to gym for 1 hour" stays tomorrow morning, not 1h countdown
+        const tomorrowGym = parseLocally('tomorrow go to gym for 1 hour', [], settings, now1602);
+        assert.equal(new Date(tomorrowGym.tasks[0].startIso).getDate(), 21);
+
         return {
           ok: true,
           themes: THEME_PRESETS.length,
